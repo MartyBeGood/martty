@@ -38,6 +38,67 @@ struct HcIntegrationTests {
             let _: Hello = try await connection.call("hello", [String: String]())
         }
     }
+
+    @Test func sessionFeedAndLiveAPIDriveATestTerminal() async throws {
+        let session = HcSession(hcPath: try hcPath())
+        let (api, feed) = try await session.next()
+        var messages = feed.makeAsyncIterator()
+        guard case .snapshot = try await messages.next() else {
+            Issue.record("the feed did not start with a snapshot")
+            return
+        }
+
+        let address = try await api.run(on: nil, argv: ["/bin/sh"], cwd: "/tmp", labels: ["hgtest": "1", "hg.space": "spx"])
+        func next(_ matching: (HcEvent) -> Bool) async throws -> HcEvent? {
+            while let message = try await messages.next() {
+                if case .event(let event) = message, matching(event) { return event }
+            }
+            return nil
+        }
+        guard case .created(let created) = try await next({ if case .created(let info) = $0 { info.address == address } else { false } }) else {
+            Issue.record("no created event")
+            return
+        }
+        #expect(created.labels == ["hgtest": "1", "hg.space": "spx"])
+        let listed = try await api.list()
+        #expect(listed.first { $0.address == address }?.state == "live")
+        #expect(listed.allSatisfy { $0.state == "live" })
+
+        try await api.label(address, ["hg.space": ""])
+        #expect(try await next({ if case .labels(address, _) = $0 { true } else { false } }) == .labels(terminal: address, ["hgtest": "1"]))
+
+        try await api.kill(address)
+        #expect(try await next({ $0 == .finished(terminal: address) }) != nil)
+        let cleanup = HcConnection(transport: try ProcessTransport(hcPath: try hcPath()))
+        let _: JSONValue = try await cleanup.call("terminal.rm", ["terminal": address])
+        await cleanup.close()
+
+        _ = try await api.machines()
+    }
+
+    @Test func liveAPIDocVersions() async throws {
+        let connection = HcConnection(transport: try ProcessTransport(hcPath: try hcPath()))
+        let api = LiveHcAPI(connection: connection)
+        let name = "hgtest-" + String(UInt32.random(in: 0...UInt32.max), radix: 16)
+
+        let empty = try await api.docGet(name)
+        #expect(empty.value == nil)
+        #expect(empty.version == 0)
+        let value = JSONValue.object(["spaces": .array([])])
+        let version = try await api.docSet(name, value, version: 0)
+        #expect(version > 0)
+        do {
+            _ = try await api.docSet(name, value, version: 0)
+            Issue.record("a stale version was accepted")
+        } catch let error as HcError {
+            #expect(error.kind == "conflict")
+        }
+        let read = try await api.docGet(name)
+        #expect(read.value == value)
+        #expect(read.version == version)
+        _ = try await api.docSet(name, nil, version: version)
+        await connection.close()
+    }
 }
 
 private func loginShellLookup(shell: String) -> String? {
