@@ -27,6 +27,9 @@ private struct WorkspaceView: View {
     let controller: WorkspaceController
     let cache: SurfaceCache
     @State private var sidebarWidth: Double
+    @SceneStorage("changesWidth") private var changesWidth = 360.0
+    /// The panel's width when a divider drag began.
+    @State private var changesDragStart: Double?
 
     init(model: AppModel, controller: WorkspaceController, cache: SurfaceCache) {
         self.model = model
@@ -64,10 +67,29 @@ private struct WorkspaceView: View {
                         ProblemBanner(problems: problems)
                         Divider()
                     }
-                    if let tab = controller.layout.focusedTab {
-                        SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
-                    } else {
-                        ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
+                    HStack(spacing: 0) {
+                        if let tab = controller.layout.focusedTab {
+                            SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
+                        } else {
+                            ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
+                        }
+                        if model.changesVisible {
+                            Divider()
+                                .frame(width: 1)
+                                .overlay {
+                                    Color.clear
+                                        .frame(width: 6)
+                                        .contentShape(Rectangle())
+                                        .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+                                        .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
+                                            let start = changesDragStart ?? changesWidth
+                                            changesDragStart = start
+                                            changesWidth = min(max(start - value.translation.width, 200), 700)
+                                        }.onEnded { _ in changesDragStart = nil })
+                                }
+                            ChangesPanel(controller: controller)
+                                .frame(width: changesWidth)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

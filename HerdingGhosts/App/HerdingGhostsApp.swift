@@ -51,6 +51,7 @@ final class AppModel {
     private(set) var startup = Startup.starting
     private(set) var config = AppConfig.defaults
     var sidebarVisible = true
+    var changesVisible = false
     /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
     var renaming: Rename?
     /// While the command palette is open app shortcuts are off, as while renaming.
@@ -146,6 +147,8 @@ final class AppModel {
         switch action {
         case .toggleSidebar:
             sidebarVisible.toggle()
+        case .toggleChanges:
+            changesVisible.toggle()
         case .renameTab:
             renaming = layout.focusedTab.map { .tab($0.id) }
         case .renameSpace:

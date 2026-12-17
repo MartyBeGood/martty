@@ -546,6 +546,20 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.sidebarGroups.isEmpty)
     }
 
+    @Test func uiOnlyActionsChangeNothing() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        try await harness.start(doc: doc, snapshot: [live("t1")])
+        for action in [Action.toggleSidebar, .toggleChanges] {
+            await harness.controller.perform(action)
+        }
+        await harness.settle()
+        #expect(harness.controller.layout == doc)
+        #expect(await harness.api.docSetCalls == 0)
+        #expect(await harness.api.runs.isEmpty)
+    }
+
     @Test func pinTabWithoutAFocusedTabDoesNothing() async throws {
         let harness = Harness()
         defer { harness.stop() }

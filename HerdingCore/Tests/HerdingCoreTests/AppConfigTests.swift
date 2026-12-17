@@ -117,6 +117,12 @@ struct AppConfigTests {
         #expect(AppConfig.defaults.keys[.pinTab] == (try Shortcut(parsing: "cmd+shift+p")))
     }
 
+    @Test func toggleChangesDefaults() throws {
+        #expect(Action.toggleChanges.rawValue == "toggle_changes")
+        #expect(Action.toggleChanges.title == "Toggle Changes Panel")
+        #expect(AppConfig.defaults.keys[.toggleChanges] == (try Shortcut(parsing: "cmd+shift+g")))
+    }
+
     @Test func defaultsBindNoShortcutTwice() {
         let shortcuts = Array(AppConfig.defaults.keys.values)
         #expect(Set(shortcuts).count == shortcuts.count)

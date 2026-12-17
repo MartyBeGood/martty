@@ -19,7 +19,7 @@ struct AppCommands: Commands {
             items([.splitRight, .splitDown, .focusLeft, .focusRight, .focusUp, .focusDown, .detachPane, .closePane])
         }
         CommandGroup(before: .sidebar) {
-            items([.commandPalette, .toggleSidebar])
+            items([.commandPalette, .toggleSidebar, .toggleChanges])
         }
     }
 

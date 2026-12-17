@@ -155,7 +155,7 @@ public final class WorkspaceController {
 
     // MARK: Actions
 
-    /// Runs `action`; renames, the palette and the sidebar toggle belong to the UI and do nothing here.
+    /// Runs `action`; renames, the palette and the sidebar and changes panel toggles belong to the UI and do nothing here.
     public func perform(_ action: Action) async {
         let space = layout.spaces.first { $0.id == layout.focusedSpace }
         let focused = layout.focusedTab?.focusedTerminal
@@ -192,7 +192,7 @@ public final class WorkspaceController {
             if let focused, let neighbor = layout.neighbor(of: focused, direction) { focus(terminal: neighbor) }
         case .pinTab:
             if let tab = layout.focusedTab { edit(.setPinned(tab: tab.id, pinned: !tab.pinned)) }
-        case .renameTab, .renameSpace, .commandPalette, .toggleSidebar:
+        case .renameTab, .renameSpace, .commandPalette, .toggleSidebar, .toggleChanges:
             break
         }
     }
