@@ -94,6 +94,13 @@ struct SidebarTests {
         #expect(unsorted.rows.map(\.kind) == [.unsorted(terminal: "t2"), .unsorted(terminal: "t3"), .unsorted(terminal: "t4"), .unsorted(terminal: "t5")])
     }
 
+    @Test func terminalRowsDropTheTitlesStatusGlyph() {
+        var agent = info("t2")
+        agent.title = "✳ Claude Code"
+        let result = sections(Layout(), store(agent))
+        #expect(result[0].rows.map(\.title) == ["Claude Code"])
+    }
+
     @Test func noUnsortedSectionWhenEverythingIsPlaced() {
         let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
         #expect(sections(layout, store(info("t1"))).count == 1)

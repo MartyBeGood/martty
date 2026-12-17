@@ -21,9 +21,18 @@ public enum Naming {
     public static func tabName(_ tab: Tab, position: Int, terminals: [String: TerminalInfo]) -> String {
         if let name = tab.name { return name }
         let info = terminals[tab.focusedTerminal]
-        if let title = info?.status?.title, !title.isEmpty { return title }
-        if let title = info?.title, !title.isEmpty { return title }
+        if let title = info?.status?.title, !title.isEmpty { return terminalTitle(title) }
+        if let title = info?.title, !title.isEmpty { return terminalTitle(title) }
         return "\(position)"
+    }
+
+    /// A program's title without the status glyphs an agent puts in front of it (Claude Code's "✳ " or its spinner): rows show status at their trailing edge instead.
+    public static func terminalTitle(_ title: String) -> String {
+        let glyphs = title.prefix { $0 == "·" || $0.unicodeScalars.allSatisfy { $0.properties.generalCategory == .otherSymbol } }
+        let rest = title.dropFirst(glyphs.count)
+        guard !glyphs.isEmpty, rest.first?.isWhitespace == true else { return title }
+        let trimmed = rest.drop { $0.isWhitespace }
+        return trimmed.isEmpty ? title : String(trimmed)
     }
 
     private static func lastComponent(_ path: String) -> String {

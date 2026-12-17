@@ -8,18 +8,23 @@ struct SidebarView: View {
     @SceneStorage("foldedSections") private var folded = ""
 
     var body: some View {
-        List {
-            ForEach(controller.sidebarSections) { section in
-                DisclosureGroup(isExpanded: expanded(section.id)) {
-                    ForEach(section.rows) { row in
-                        rowView(row)
+        // A plain scroll view, not a sidebar List: a List draws its own background, and the window's one material must show here and in the titlebar strip alike.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(controller.sidebarSections) { section in
+                    DisclosureGroup(isExpanded: expanded(section.id)) {
+                        ForEach(section.rows) { row in
+                            rowView(row)
+                        }
+                    } label: {
+                        header(section)
                     }
-                } label: {
-                    header(section)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
-        .listStyle(.sidebar)
+        .padding(.top, titlebarHeight)
         .safeAreaInset(edge: .bottom) {
             Menu {
                 Button("This Mac") { Task { await controller.newSpace(on: nil) } }
@@ -90,8 +95,6 @@ struct SidebarView: View {
     @ViewBuilder
     private func rowView(_ row: SidebarRow) -> some View {
         HStack(spacing: 6) {
-            StatusGlyph(status: row.status)
-                .frame(width: 14)
             if case .tab(let tab) = row.kind, model.renaming == .tab(tab) {
                 RenameField(initial: tabName(tab) ?? row.title) { name in
                     Task { await controller.rename(tab: tab, to: name) }
@@ -105,8 +108,13 @@ struct SidebarView: View {
                     .foregroundStyle(row.kind.isTab ? .primary : .secondary)
             }
             Spacer()
+            StatusGlyph(status: row.status)
+                .frame(width: 14)
         }
         .padding(.leading, Double(row.depth) * 12)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(row.isFocused ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
         .onTapGesture {
             switch row.kind {
@@ -114,7 +122,6 @@ struct SidebarView: View {
             case .child(let terminal, _), .unsorted(let terminal): Task { await controller.open(terminal: terminal) }
             }
         }
-        .listRowBackground(row.isFocused ? Color.accentColor.opacity(0.2) : nil)
     }
 
     private func tabName(_ id: TabID) -> String? {

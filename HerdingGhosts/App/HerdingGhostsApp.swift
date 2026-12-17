@@ -16,6 +16,8 @@ struct HerdingGhostsApp: App {
             MainWindow(model: model)
         }
         .defaultSize(width: 1200, height: 800)
+        // The sidebar material shows through the titlebar; MainWindow draws the title.
+        .windowStyle(.hiddenTitleBar)
         .commands { AppCommands(model: model) }
     }
 }

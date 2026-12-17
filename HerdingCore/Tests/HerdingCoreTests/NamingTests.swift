@@ -70,4 +70,24 @@ struct NamingTests {
         tab.name = "build"
         #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "build")
     }
+
+    @Test(arguments: [
+        ("✳ Claude Code", "Claude Code"),
+        ("⠂ Fix the parser", "Fix the parser"),
+        ("· Thinking", "Thinking"),
+        ("✶✻  two glyphs", "two glyphs"),
+        ("✳", "✳"),
+        ("vim notes.md", "vim notes.md"),
+        ("~ dotfiles", "~ dotfiles"),
+        ("✳Claude", "✳Claude"),
+    ])
+    func terminalTitleDropsALeadingStatusGlyph(_ title: String, _ shown: String) {
+        #expect(Naming.terminalTitle(title) == shown)
+    }
+
+    @Test func tabNameDropsTheTitlesStatusGlyph() {
+        let tab = Tab(id: b1, name: nil, root: .pane(terminal: "t1"), focusedTerminal: "t1")
+        #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, title: "✳ Claude Code")) == "Claude Code")
+        #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, status: "⠐ Fixing it")) == "Fixing it")
+    }
 }

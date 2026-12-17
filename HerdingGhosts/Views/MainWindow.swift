@@ -57,21 +57,31 @@ private struct WorkspaceView: View {
                     }
             }
             VStack(spacing: 0) {
-                if case let problems = model.problems, !problems.isEmpty {
-                    ProblemBanner(problems: problems)
-                    Divider()
+                // The titlebar strip shows the material behind the window.
+                Spacer().frame(height: titlebarHeight)
+                VStack(spacing: 0) {
+                    if case let problems = model.problems, !problems.isEmpty {
+                        ProblemBanner(problems: problems)
+                        Divider()
+                    }
+                    if let tab = controller.layout.focusedTab {
+                        SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
+                    } else {
+                        ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
+                    }
                 }
-                if let space = focusedSpace {
-                    TabBarView(model: model, controller: controller, space: space)
-                    Divider()
-                }
-                if let tab = controller.layout.focusedTab {
-                    SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
-                } else {
-                    ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Not into the safe area, which the strip lies in.
+                .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: [])
             }
         }
+        .background {
+            SidebarMaterial()
+        }
+        .overlay(alignment: .top) {
+            CentredTitle(title: title)
+        }
+        .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
             if model.paletteOpen {
                 CommandPaletteView(model: model, controller: controller)

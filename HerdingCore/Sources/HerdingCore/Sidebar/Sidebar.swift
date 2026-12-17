@@ -130,7 +130,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
 
 /// A Terminal's own name for a row: its status title, else its title, else its command, else its address.
 private func title(_ info: TerminalInfo) -> String {
-    if let title = info.status?.title, !title.isEmpty { return title }
-    if let title = info.title, !title.isEmpty { return title }
+    if let title = info.status?.title, !title.isEmpty { return Naming.terminalTitle(title) }
+    if let title = info.title, !title.isEmpty { return Naming.terminalTitle(title) }
     return info.argv.isEmpty ? info.address : info.argv.joined(separator: " ")
 }
