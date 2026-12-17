@@ -51,6 +51,7 @@ final class AppModel {
     /// While the command palette is open app shortcuts are off, as while renaming.
     var paletteOpen = false
     var closing: Close?
+    @ObservationIgnored private var notifier: Notifier?
 
     var controller: WorkspaceController? {
         if case .running(let controller, _) = startup { controller } else { nil }
@@ -83,6 +84,9 @@ final class AppModel {
                 guard let self else { return false }
                 return KeyRouter.match(event, keys: self.config.keys) != nil
             }
+            let notifier = Notifier(controller: controller) { [weak self] in self?.config.notifications ?? false }
+            controller.onStatusChange = { notifier.statusChanged($0, from: $1) }
+            self.notifier = notifier
             startup = .running(controller, cache)
             Task { await controller.run() }
             Task {
