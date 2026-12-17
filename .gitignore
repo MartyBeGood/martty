@@ -2,3 +2,5 @@ Frameworks/
 build/
 DerivedData/
 xcuserdata/
+.build/
+.swiftpm/

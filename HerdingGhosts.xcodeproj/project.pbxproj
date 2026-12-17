@@ -12,6 +12,7 @@
 		AA0000000000000000000103 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000203 /* QuartzCore.framework */; };
 		AA0000000000000000000104 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000204 /* Carbon.framework */; };
 		AA0000000000000000000105 /* libc++.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000205 /* libc++.tbd */; };
+		AA0000000000000000000106 /* HerdingCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000C02 /* HerdingCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,6 +50,7 @@
 				AA0000000000000000000103 /* QuartzCore.framework in Frameworks */,
 				AA0000000000000000000104 /* Carbon.framework in Frameworks */,
 				AA0000000000000000000105 /* libc++.tbd in Frameworks */,
+				AA0000000000000000000106 /* HerdingCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -113,6 +115,9 @@
 				AA0000000000000000000501 /* HerdingGhosts */,
 			);
 			name = HerdingGhosts;
+			packageProductDependencies = (
+				AA0000000000000000000C02 /* HerdingCore */,
+			);
 			productName = HerdingGhosts;
 			productReference = AA0000000000000000000206 /* HerdingGhosts.app */;
 			productType = "com.apple.product-type.application";
@@ -166,6 +171,9 @@
 			);
 			mainGroup = AA0000000000000000000701;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AA0000000000000000000C01 /* XCLocalSwiftPackageReference "HerdingCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA0000000000000000000703 /* Products */;
 			projectDirPath = "";
@@ -388,6 +396,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AA0000000000000000000C01 /* XCLocalSwiftPackageReference "HerdingCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = HerdingCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA0000000000000000000C02 /* HerdingCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HerdingCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = AA0000000000000000000001 /* Project object */;
 }
