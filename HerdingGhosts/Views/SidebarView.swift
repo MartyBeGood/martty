@@ -11,7 +11,7 @@ struct SidebarView: View {
         // A plain scroll view, not a sidebar List: a List draws its own background, and the window's one material must show here and in the titlebar strip alike.
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                // Groups (Pinned) show each Tab again; renaming happens in its Space's section.
+                // Groups (Pinned, Agents) repeat rows of the sections; a Tab is renamed in its Space's section.
                 ForEach(controller.sidebarGroups) { group in
                     sectionView(group, renamable: false)
                 }
@@ -111,9 +111,17 @@ struct SidebarView: View {
                     model.renaming = nil
                 }
             } else {
-                Text(row.title)
-                    .lineLimit(1)
-                    .foregroundStyle(row.kind.isTab ? .primary : .secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title)
+                        .lineLimit(1)
+                        .foregroundStyle(row.kind.isNested ? .secondary : .primary)
+                    if let subtitle = row.subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             Spacer()
             StatusGlyph(status: row.status)
@@ -127,7 +135,7 @@ struct SidebarView: View {
         .onTapGesture {
             switch row.kind {
             case .tab(let tab): controller.focus(tab: tab)
-            case .child(let terminal, _), .unsorted(let terminal): Task { await controller.open(terminal: terminal) }
+            case .child(let terminal, _), .unsorted(let terminal), .agent(let terminal): Task { await controller.open(terminal: terminal) }
             }
         }
     }
@@ -138,7 +146,11 @@ struct SidebarView: View {
 }
 
 extension SidebarRow.Kind {
-    var isTab: Bool {
-        if case .tab = self { true } else { false }
+    /// A Terminal shown under a Tab or in Unsorted, in secondary style; Tabs and Agents are primary.
+    var isNested: Bool {
+        switch self {
+        case .child, .unsorted: true
+        case .tab, .agent: false
+        }
     }
 }

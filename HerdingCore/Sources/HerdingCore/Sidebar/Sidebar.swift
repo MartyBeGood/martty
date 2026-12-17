@@ -41,6 +41,8 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
         case tab(TabID)
         case child(terminal: String, parentTab: TabID)
         case unsorted(terminal: String)
+        /// An Agent in the Agents group.
+        case agent(terminal: String)
     }
 
     public let id: String
@@ -49,6 +51,8 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
     public let status: AgentStatus?
     public let depth: Int
     public let isFocused: Bool
+    /// Where an Agent row's Terminal lives ("Space › Tab" or "Unsorted"); nil for other rows.
+    public var subtitle: String? = nil
 }
 
 /// The Tab of the nearest placed ancestor (following `parent`) of an unplaced Terminal.
@@ -128,24 +132,58 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
     return sections
 }
 
-/// The groups above the Space sections: "Pinned" (when any Tab is pinned), one row per pinned Tab in layout order titled "Space › Tab". Titles, status and focus come from the Tab's row in `sections`.
+/// The groups above the Space sections. "Pinned" (when any Tab is pinned) has one row per pinned Tab in layout order titled "Space › Tab", with the status and focus of the Tab's row in `sections`. "Agents" (when any live Terminal reports error, blocked, working or done) has one row per such Terminal, most urgent first and otherwise in sidebar order: per Tab its Panes, then its children, then Unsorted.
 public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [SidebarSection]) -> [SidebarSection] {
+    var groups: [SidebarSection] = []
     var pinned: [SidebarRow] = []
-    for space in layout.spaces {
-        guard let section = sections.first(where: { $0.space == space.id }) else { continue }
-        for tab in space.tabs where tab.pinned {
-            guard let row = section.rows.first(where: { $0.kind == .tab(tab.id) }) else { continue }
-            pinned.append(SidebarRow(
-                id: "pinned:\(tab.id.raw)", kind: .tab(tab.id), title: "\(section.title) › \(row.title)",
-                status: row.status, depth: 0, isFocused: row.isFocused
-            ))
+    // Each Terminal the sidebar shows, in sidebar order, with where it lives.
+    var shown: [(terminal: String, place: String)] = []
+    for section in sections {
+        for row in section.rows {
+            switch row.kind {
+            case .tab(let id):
+                guard let tab = layout.spaces.lazy.flatMap(\.tabs).first(where: { $0.id == id }) else { continue }
+                let place = "\(section.title) › \(row.title)"
+                if tab.pinned {
+                    pinned.append(SidebarRow(id: "pinned:\(id.raw)", kind: .tab(id), title: place, status: row.status, depth: 0, isFocused: row.isFocused))
+                }
+                shown += tab.root.terminals.map { ($0, place) }
+            case .child(let terminal, let parentTab):
+                let parent = section.rows.first { $0.kind == .tab(parentTab) }?.title ?? ""
+                shown.append((terminal, "\(section.title) › \(parent)"))
+            case .unsorted(let terminal):
+                shown.append((terminal, section.title))
+            case .agent:
+                continue
+            }
         }
     }
-    guard !pinned.isEmpty else { return [] }
-    return [SidebarSection(
-        id: "pinned", space: nil, title: "Pinned", machine: nil, isDisconnected: false, isUnsorted: false,
-        rows: pinned, agentCount: pinned.count { $0.status != nil }
-    )]
+    if !pinned.isEmpty {
+        groups.append(SidebarSection(
+            id: "pinned", space: nil, title: "Pinned", machine: nil, isDisconnected: false, isUnsorted: false,
+            rows: pinned, agentCount: pinned.count { $0.status != nil }
+        ))
+    }
+
+    let agents = shown.enumerated().compactMap { index, entry -> (row: SidebarRow, index: Int)? in
+        guard let info = store.terminals[entry.terminal], info.state == "live",
+              let status = AgentStatus(info.status?.state), status != .idle
+        else { return nil }
+        let row = SidebarRow(
+            id: "agent:\(info.address)", kind: .agent(terminal: info.address), title: title(info),
+            status: status, depth: 0, isFocused: false, subtitle: entry.place
+        )
+        return (row, index)
+    }
+    .sorted { ($1.row.status!.urgency, $0.index) < ($0.row.status!.urgency, $1.index) }
+    .map(\.row)
+    if !agents.isEmpty {
+        groups.append(SidebarSection(
+            id: "agents", space: nil, title: "Agents", machine: nil, isDisconnected: false, isUnsorted: false,
+            rows: agents, agentCount: agents.count
+        ))
+    }
+    return groups
 }
 
 /// A Terminal's own name for a row: its status title, else its title, else its command, else its address.

@@ -26,7 +26,7 @@ public func paletteItems(sections: [SidebarSection], keys: [Action: Shortcut]) -
                 items.append(PaletteItem(id: "tab:\(tab.raw)", title: "\(section.title) › \(row.title)", detail: nil, target: .tab(tab)))
             case .unsorted(let terminal):
                 items.append(PaletteItem(id: "terminal:\(terminal)", title: row.title, detail: nil, target: .terminal(terminal)))
-            case .child:
+            case .child, .agent:
                 break
             }
         }

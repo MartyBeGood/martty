@@ -151,7 +151,7 @@ struct SidebarTests {
         )
         let store = store(info("t1", status: "blocked"), info("t2"), info("devbox/t3"))
         let result = groups(layout, store)
-        #expect(result.count == 1)
+        #expect(result.map(\.id) == ["pinned", "agents"])
         let pinned = result[0]
         #expect(pinned.id == "pinned")
         #expect(pinned.title == "Pinned")
@@ -174,5 +174,66 @@ struct SidebarTests {
         #expect(sections(pinned, store) == sections(plain, store))
         let keys = AppConfig.defaults.keys
         #expect(paletteItems(sections: sections(pinned, store), keys: keys) == paletteItems(sections: sections(plain, store), keys: keys))
+    }
+
+    // MARK: Agents
+
+    private func agentsFixture() -> (Layout, TerminalStore) {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .addTab(space: s1, tab: b2, terminal: "t3"),
+            .renameSpace(s1, "app"),
+            .renameTab(b2, "tests"),
+            .addSpace(id: s2, machine: nil, tab: b3, terminal: "t4"),
+            .renameSpace(s2, "remote")
+        )
+        var child = info("t5", parent: "t1", status: "blocked")
+        child.title = "✳ Claude Code"
+        var unsortedError = info("t7", status: "error")
+        unsortedError.status = TerminalInfo.Status(app: "claude", state: "error", msg: nil, title: "Fixing", kind: nil)
+        let store = store(
+            info("t1", status: "done"), info("t2", status: "working"), info("t3", status: "blocked"), info("t4", status: "idle"),
+            child, info("t6", status: "done"), unsortedError,
+            info("t8", state: "finished", status: "blocked"), info("t9")
+        )
+        return (layout, store)
+    }
+
+    @Test func agentsAreOrderedByStatusThenSidebarOrder() {
+        let (layout, store) = agentsFixture()
+        let result = groups(layout, store)
+        #expect(result.map(\.id) == ["agents"])
+        let agents = result[0]
+        #expect(agents.title == "Agents")
+        #expect(agents.space == nil)
+        #expect(agents.machine == nil)
+        #expect(agents.rows.map(\.kind) == ["t7", "t5", "t3", "t2", "t1", "t6"].map { .agent(terminal: $0) })
+        #expect(agents.rows.map(\.id) == ["agent:t7", "agent:t5", "agent:t3", "agent:t2", "agent:t1", "agent:t6"])
+        #expect(agents.rows.map(\.status) == [.error, .blocked, .blocked, .working, .done, .done])
+        #expect(agents.rows.map(\.title) == ["Fixing", "Claude Code", "/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"])
+        #expect(agents.rows.map(\.subtitle) == ["Unsorted", "app › 1", "app › tests", "app › 1", "app › 1", "Unsorted"])
+        #expect(agents.rows.allSatisfy { $0.depth == 0 && !$0.isFocused })
+        #expect(agents.agentCount == 6)
+    }
+
+    @Test func existingRowsHaveNoSubtitle() {
+        let (layout, store) = agentsFixture()
+        #expect(sections(layout, store).flatMap(\.rows).allSatisfy { $0.subtitle == nil })
+    }
+
+    @Test func noAgentsGroupWithoutAReportingAgent() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        #expect(groups(layout, store(info("t1", status: "idle"), info("t2"), info("t3", state: "finished", status: "done"))).isEmpty)
+    }
+
+    @Test func agentsComeAfterPinnedAndRowIdsAreUnique() {
+        let (unpinned, store) = agentsFixture()
+        var layout = unpinned
+        layout.apply(.setPinned(tab: b2, pinned: true))
+        let result = groups(layout, store)
+        #expect(result.map(\.id) == ["pinned", "agents"])
+        let ids = (result + sections(layout, store)).flatMap { $0.rows.map(\.id) } + (result + sections(layout, store)).map(\.id)
+        #expect(Set(ids).count == ids.count)
     }
 }

@@ -23,7 +23,7 @@ public final class WorkspaceController {
         sidebar(layout: layout, store: store, machines: machines, home: home, isRepoRoot: isRepoRoot)
     }
 
-    /// The groups above the Space sections: Pinned.
+    /// The groups above the Space sections: Pinned and Agents.
     public var sidebarGroups: [SidebarSection] {
         HerdingCore.sidebarGroups(layout: layout, store: store, sections: sidebarSections)
     }
