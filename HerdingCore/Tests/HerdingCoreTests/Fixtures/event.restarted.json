@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {},
+    "seq": 1930,
+    "terminal": "t1",
+    "type": "restarted"
+  }
+}

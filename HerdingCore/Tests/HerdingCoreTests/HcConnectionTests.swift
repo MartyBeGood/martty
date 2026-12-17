@@ -54,13 +54,21 @@ struct HcConnectionTests {
         let connection = HcConnection(transport: transport)
         transport.push(#"{"jsonrpc":"2.0","method":"event","params":{"type":"finished","terminal":"t6","seq":5,"data":{"exit_code":0}}}"#)
         var notifications = connection.notifications.makeAsyncIterator()
-        let params = try #require(await notifications.next())
-        #expect(params == .object([
+        let notification = try #require(await notifications.next())
+        #expect(notification == HcNotification(method: "event", params: .object([
             "type": .string("finished"),
             "terminal": .string("t6"),
             "seq": .number(5),
             "data": .object(["exit_code": .number(0)]),
-        ]))
+        ])))
+    }
+
+    @Test func otherNotificationsAreDelivered() async throws {
+        let transport = FakeTransport()
+        let connection = HcConnection(transport: transport)
+        transport.push(#"{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":1919}}"#)
+        var notifications = connection.notifications.makeAsyncIterator()
+        #expect(await notifications.next() == HcNotification(method: "heartbeat", params: .object(["seq": .number(1919)])))
     }
 
     @Test func transportEndFailsPendingCalls() async throws {

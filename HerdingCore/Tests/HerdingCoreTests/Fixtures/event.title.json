@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {
+      "title": "hg-title"
+    },
+    "seq": 1917,
+    "terminal": "t1",
+    "type": "title"
+  }
+}

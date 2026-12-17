@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {
+      "labels": {
+        "extra": "yes",
+        "hgtest": "1"
+      }
+    },
+    "seq": 1918,
+    "terminal": "t1",
+    "type": "labels"
+  }
+}

@@ -3,17 +3,17 @@ import os
 
 private let log = Logger(subsystem: "local.herding-ghosts", category: "hc")
 
-/// A JSON-RPC 2.0 client over one transport: calls are matched to responses by id, `event` notifications go to `notifications`.
+/// A JSON-RPC 2.0 client over one transport: calls are matched to responses by id, notifications go to `notifications`.
 public actor HcConnection {
     private let transport: HcTransport
     private var nextID = 1
     private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
     private var isClosed = false
-    private let notificationsContinuation: AsyncStream<JSONValue>.Continuation
+    private let notificationsContinuation: AsyncStream<HcNotification>.Continuation
     private var readTask: Task<Void, Never>?
 
-    /// The params of each `event` notification. Single consumer.
-    public nonisolated let notifications: AsyncStream<JSONValue>
+    /// Each notification (`event`, `heartbeat`, `missed`). Single consumer.
+    public nonisolated let notifications: AsyncStream<HcNotification>
 
     public init(transport: HcTransport) {
         self.transport = transport
@@ -78,8 +78,8 @@ public actor HcConnection {
             log.error("skipping malformed line from hc: \(String(decoding: line.prefix(200), as: UTF8.self), privacy: .public)")
             return
         }
-        if header.method == "event" {
-            notificationsContinuation.yield(header.params ?? .null)
+        if let method = header.method, header.id == nil {
+            notificationsContinuation.yield(HcNotification(method: method, params: header.params ?? .null))
         } else if let id = header.id, let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: line)
         } else {
@@ -119,6 +119,17 @@ private struct Reply<R: Decodable>: Decodable {
 
     let result: R?
     let error: ErrorBody?
+}
+
+/// A JSON-RPC notification: its method and params.
+public struct HcNotification: Sendable, Equatable {
+    public let method: String
+    public let params: JSONValue
+
+    public init(method: String, params: JSONValue) {
+        self.method = method
+        self.params = params
+    }
 }
 
 /// A JSON-RPC error from the core; `kind` is `error.data.kind`.

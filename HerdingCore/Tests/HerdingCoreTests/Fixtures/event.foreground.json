@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {
+      "argv": [
+        "/bin/sh"
+      ],
+      "cwd": "/usr",
+      "name": "bash",
+      "pid": 45895
+    },
+    "seq": 1913,
+    "terminal": "t1",
+    "type": "foreground"
+  }
+}

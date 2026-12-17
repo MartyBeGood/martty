@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {
+      "exit_code": null,
+      "finished_ms": 1797518822464,
+      "reason": "killed",
+      "signal": 1
+    },
+    "seq": 1919,
+    "terminal": "t1",
+    "type": "finished"
+  }
+}

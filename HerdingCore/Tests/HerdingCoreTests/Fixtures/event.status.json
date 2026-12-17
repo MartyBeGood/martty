@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "data": {
+      "records": {},
+      "reported": true,
+      "status": {
+        "app": "hgtest",
+        "state": "done"
+      },
+      "status_ms": 1797518949094
+    },
+    "seq": 1923,
+    "terminal": "t1",
+    "type": "status"
+  }
+}
