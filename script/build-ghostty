@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Builds GhosttyKit.xcframework from the vendor/ghostty submodule into Frameworks/.
+set -euo pipefail
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root/vendor/ghostty"
+mise exec zig@0.17.1 -- zig build -Doptimize=ReleaseFast -Demit-macos-app=false -Dxcframework-target=native
+mkdir -p "$root/Frameworks"
+rm -rf "$root/Frameworks/GhosttyKit.xcframework"
+cp -R "$root/vendor/ghostty/macos/GhosttyKit.xcframework" "$root/Frameworks/GhosttyKit.xcframework"
