@@ -28,11 +28,26 @@ public final class WorkspaceController {
         HerdingCore.sidebarGroups(layout: layout, store: store, sections: sidebarSections)
     }
 
+    /// The focused Pane's directory (foreground, else starting) on its Terminal's Machine; nil without a focused Pane or a directory.
+    public var changesTarget: ChangesTarget? {
+        guard let terminal = layout.focusedTab?.focusedTerminal, let info = store.terminals[terminal],
+              let directory = info.foregroundCwd ?? info.cwd
+        else { return nil }
+        let connected = info.machine.map { name in machines.contains { $0.name == name && $0.state == "connected" } } ?? true
+        return ChangesTarget(machine: info.machine, directory: directory, connected: connected)
+    }
+
+    /// Changes when the changes panel should refresh: a new target, or a status change in the focused Tab.
+    public var changesTrigger: ChangesTrigger {
+        ChangesTrigger(target: changesTarget, statuses: layout.focusedTab?.root.terminals.map { store.terminals[$0]?.status?.state } ?? [])
+    }
+
     @ObservationIgnored private let reattachContinuation: AsyncStream<String>.Continuation
     @ObservationIgnored private let session: any SessionSource
     @ObservationIgnored private let home: String
     @ObservationIgnored private let isRepoRoot: (String) -> Bool
-    @ObservationIgnored private var api: HcAPI?
+    /// The current session pair's API, for the changes panel's git queries.
+    @ObservationIgnored public private(set) var api: HcAPI?
     @ObservationIgnored private var saver: LayoutSaver?
     /// What `problem` is about, so the next success of that kind clears it.
     @ObservationIgnored private var problemKind: ProblemKind?

@@ -10,7 +10,22 @@ actor FakeHcAPI: HcAPI {
         let labels: [String: String]
     }
 
+    struct ExecCall: Equatable {
+        let on: String?
+        let argv: [String]
+        let cwd: String?
+    }
+
     var runs: [Run] = []
+    var execCalls: [ExecCall] = []
+    /// What `exec` returns per argv; anything else exits 1.
+    var execOutputs: [[String]: ExecOutput] = [:]
+    var execError: (any Error)?
+    /// While held, execs wait; `inFlight` counts those started and not yet returned.
+    var held = false
+    var inFlight = 0
+    var maxInFlight = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     var killed: [String] = []
     var labelled: [String: [String: String]] = [:]
     var docValue: JSONValue?
@@ -62,6 +77,16 @@ actor FakeHcAPI: HcAPI {
         return listed
     }
 
+    func exec(on: String?, argv: [String], cwd: String?) async throws -> ExecOutput {
+        execCalls.append(ExecCall(on: on, argv: argv, cwd: cwd))
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+        defer { inFlight -= 1 }
+        while held { await withCheckedContinuation { waiting.append($0) } }
+        if let execError { throw execError }
+        return execOutputs[argv] ?? ExecOutput(code: 1, stderr: Data("unscripted: \(argv)".utf8))
+    }
+
     /// Another client writes the doc.
     func writeBehindTheBack(_ layout: Layout) throws {
         docValue = try JSONValue(layout)
@@ -74,6 +99,15 @@ actor FakeHcAPI: HcAPI {
     func set(runError: (any Error)?) { self.runError = runError }
     func set(docSetError: (any Error)?) { self.docSetError = docSetError }
     func set(alwaysConflict: Bool) { self.alwaysConflict = alwaysConflict }
+    func set(exec argv: [String], _ output: ExecOutput) { execOutputs[argv] = output }
+    func set(execError: (any Error)?) { self.execError = execError }
+
+    func set(held: Bool) {
+        self.held = held
+        guard !held else { return }
+        for continuation in waiting { continuation.resume() }
+        waiting = []
+    }
 
     var savedLayout: Layout? {
         get throws { try docValue?.decode(Layout.self) }

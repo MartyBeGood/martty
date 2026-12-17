@@ -99,6 +99,34 @@ struct HcIntegrationTests {
         _ = try await api.docSet(name, nil, version: version)
         await connection.close()
     }
+
+    @Test @MainActor func execRunsGitAndTheChangesModelLoadsIt() async throws {
+        let repo = FileManager.default.temporaryDirectory.appending(path: "hgtest-repo-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let connection = HcConnection(transport: try ProcessTransport(hcPath: try hcPath()))
+        let api = LiveHcAPI(connection: connection)
+        let initialized = try await api.exec(on: nil, argv: ["git", "-C", repo.path, "init", "-q", "-b", "hgtest"], cwd: nil)
+        #expect(initialized.code == 0)
+        try Data("new\n".utf8).write(to: repo.appending(path: "file one.txt"))
+
+        let status = try await api.exec(on: nil, argv: ["git", "-C", repo.path, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], cwd: nil)
+        #expect(status.code == 0)
+        #expect(!status.timedOut)
+        #expect(String(decoding: status.stdout, as: UTF8.self).contains("? file one.txt\0"))
+
+        let model = ChangesModel()
+        await model.refresh(ChangesTarget(machine: nil, directory: repo.path, connected: true), api: api)
+        guard case .loaded(_, let list) = model.state else {
+            Issue.record("not loaded: \(model.state)")
+            return
+        }
+        #expect(list.branch == "hgtest")
+        #expect(list.untracked == [FileChange(path: "file one.txt", originalPath: nil, kind: .added)])
+        await model.select(list: .untracked, path: "file one.txt")
+        #expect(model.diff?.last == DiffLine(kind: .added, text: "+new"))
+        await connection.close()
+    }
 }
 
 private func loginShellLookup(shell: String) -> String? {

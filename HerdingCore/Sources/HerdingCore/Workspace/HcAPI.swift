@@ -1,3 +1,5 @@
+import Foundation
+
 /// The `hc` requests the workspace makes.
 public protocol HcAPI: Sendable {
     /// Starts `argv` (empty: the Machine's shell) in a new Terminal and returns its address.
@@ -11,6 +13,24 @@ public protocol HcAPI: Sendable {
     func machines() async throws -> [Machine]
     /// Live terminals here and on every connected Machine (`terminal.list`).
     func list() async throws -> [TerminalInfo]
+    /// Runs `argv` without a Terminal, here or on Machine `on` (`machine.exec`). A nonzero exit is a result; a Machine that can't be reached throws `HcError` kind `unavailable` or `machine_unknown`.
+    func exec(on: String?, argv: [String], cwd: String?) async throws -> ExecOutput
+}
+
+/// What a `machine.exec` program did.
+public struct ExecOutput: Sendable, Equatable {
+    /// nil when a signal ended it.
+    public var code: Int32?
+    public var stdout: Data
+    public var stderr: Data
+    public var timedOut: Bool
+
+    public init(code: Int32?, stdout: Data = Data(), stderr: Data = Data(), timedOut: Bool = false) {
+        self.code = code
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+    }
 }
 
 public struct LiveHcAPI: HcAPI {
@@ -66,5 +86,15 @@ public struct LiveHcAPI: HcAPI {
         struct Result: Decodable, Sendable { let terminals: [TerminalInfo] }
         let result: Result = try await connection.call("terminal.list", ["all": false])
         return result.terminals
+    }
+
+    public func exec(on: String?, argv: [String], cwd: String?) async throws -> ExecOutput {
+        struct Params: Encodable, Sendable { let on: String?; let argv: [String]; let cwd: String? }
+        struct Result: Decodable, Sendable { let code: Int32?; let stdout: String; let stderr: String; let timed_out: Bool }
+        let result: Result = try await connection.call("machine.exec", Params(on: on, argv: argv, cwd: cwd))
+        return ExecOutput(
+            code: result.code, stdout: Data(base64Encoded: result.stdout) ?? Data(),
+            stderr: Data(base64Encoded: result.stderr) ?? Data(), timedOut: result.timed_out
+        )
     }
 }
