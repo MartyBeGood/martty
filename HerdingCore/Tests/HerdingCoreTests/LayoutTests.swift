@@ -206,4 +206,38 @@ struct LayoutTests {
         #expect(result.spaces[0].name == nil)
         #expect(result.spaces[0].tabs[0].name == nil)
     }
+
+    // MARK: Pinning
+
+    @Test func aV1DocDecodesAsUnpinned() throws {
+        let doc = #"{"spaces":[{"id":"sp000000000001","tabs":[{"id":"tb000000000001","root":{"pane":{"terminal":"t1"}},"focusedTerminal":"t1"}],"focusedTab":"tb000000000001"}],"focusedSpace":"sp000000000001"}"#
+        let decoded = try JSONDecoder().decode(Layout.self, from: Data(doc.utf8))
+        #expect(decoded == layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")))
+        #expect(decoded.spaces[0].tabs[0].pinned == false)
+    }
+
+    @Test func pinnedRoundTripsThroughCodable() throws {
+        let original = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .setPinned(tab: b1, pinned: true))
+        #expect(try JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(original)) == original)
+        let edit = LayoutEdit.setPinned(tab: b1, pinned: true)
+        #expect(try JSONDecoder().decode(LayoutEdit.self, from: JSONEncoder().encode(edit)) == edit)
+    }
+
+    @Test func setPinnedSetsTheFlagAndIsIdempotent() {
+        var pinned = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2"))
+        pinned.apply(.setPinned(tab: b1, pinned: true))
+        #expect(pinned.spaces[0].tabs.map(\.pinned) == [true, false])
+        var twice = pinned
+        twice.apply(.setPinned(tab: b1, pinned: true))
+        #expect(twice == pinned)
+        pinned.apply(.setPinned(tab: b1, pinned: false))
+        #expect(pinned.spaces[0].tabs.map(\.pinned) == [false, false])
+    }
+
+    @Test func setPinnedOnAMissingTabIsANoOp() {
+        let original = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        var edited = original
+        edited.apply(.setPinned(tab: b2, pinned: true))
+        #expect(edited == original)
+    }
 }

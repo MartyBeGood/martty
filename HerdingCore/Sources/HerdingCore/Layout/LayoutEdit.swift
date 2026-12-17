@@ -11,6 +11,8 @@ public enum LayoutEdit: Codable, Sendable, Equatable {
     case renameSpace(SpaceID, String)
     case renameTab(TabID, String)
     case setRatio(tab: TabID, path: [SplitStep], ratio: Double)
+    /// Names the value, not a toggle, so replaying it after a version conflict is idempotent.
+    case setPinned(tab: TabID, pinned: Bool)
     /// Removes Panes whose Terminal is not in `keeping`, only in Spaces whose Machine is in `machines` (those whose snapshot is authoritative).
     case prune(keeping: Set<String>, machines: Set<String?>)
 }
@@ -58,6 +60,9 @@ extension Layout {
         case .setRatio(let tab, let path, let ratio):
             guard let (s, t) = indices(of: tab) else { return }
             spaces[s].tabs[t].root = spaces[s].tabs[t].root.settingRatio(min(max(ratio, 0.1), 0.9), at: path[...])
+        case .setPinned(let tab, let pinned):
+            guard let (s, t) = indices(of: tab) else { return }
+            spaces[s].tabs[t].pinned = pinned
         case .prune(let keeping, let machines):
             let doomed = spaces.filter { machines.contains($0.machine) }.flatMap { $0.tabs.flatMap(\.root.terminals) }.filter { !keeping.contains($0) }
             for terminal in doomed { remove(terminal) }

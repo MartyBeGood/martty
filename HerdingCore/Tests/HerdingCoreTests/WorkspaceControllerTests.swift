@@ -530,6 +530,32 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.sidebarSections[0].title == "work")
     }
 
+    @Test func pinTabFlipsTheFocusedTabsPin() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2")), snapshot: [live("t1"), live("t2")])
+
+        await harness.controller.perform(.pinTab)
+        await harness.settle()
+        #expect(try await harness.saved?.spaces[0].tabs.map(\.pinned) == [false, true])
+        #expect(harness.controller.sidebarGroups.map(\.id) == ["pinned"])
+
+        await harness.controller.perform(.pinTab)
+        await harness.settle()
+        #expect(try await harness.saved?.spaces[0].tabs.map(\.pinned) == [false, false])
+        #expect(harness.controller.sidebarGroups.isEmpty)
+    }
+
+    @Test func pinTabWithoutAFocusedTabDoesNothing() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(snapshot: [])
+        await harness.controller.perform(.pinTab)
+        await harness.settle()
+        #expect(harness.controller.layout == Layout())
+        #expect(await harness.api.docSetCalls == 0)
+    }
+
     @Test func statusChangesAreReported() async throws {
         let harness = Harness()
         defer { harness.stop() }

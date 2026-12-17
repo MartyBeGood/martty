@@ -23,6 +23,11 @@ public final class WorkspaceController {
         sidebar(layout: layout, store: store, machines: machines, home: home, isRepoRoot: isRepoRoot)
     }
 
+    /// The groups above the Space sections: Pinned.
+    public var sidebarGroups: [SidebarSection] {
+        HerdingCore.sidebarGroups(layout: layout, store: store, sections: sidebarSections)
+    }
+
     @ObservationIgnored private let reattachContinuation: AsyncStream<String>.Continuation
     @ObservationIgnored private let session: any SessionSource
     @ObservationIgnored private let home: String
@@ -170,6 +175,8 @@ public final class WorkspaceController {
             default: .down
             }
             if let focused, let neighbor = layout.neighbor(of: focused, direction) { focus(terminal: neighbor) }
+        case .pinTab:
+            if let tab = layout.focusedTab { edit(.setPinned(tab: tab.id, pinned: !tab.pinned)) }
         case .renameTab, .renameSpace, .commandPalette, .toggleSidebar:
             break
         }

@@ -57,6 +57,24 @@ public struct Tab: Codable, Sendable, Equatable, Identifiable {
     public var name: String?
     public var root: SplitNode
     public var focusedTerminal: String
+    /// Shown in the sidebar's Pinned group too.
+    public var pinned = false
+}
+
+extension Tab {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, root, focusedTerminal, pinned
+    }
+
+    /// A doc written before pinning has no `pinned` key: the Tab is unpinned.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(TabID.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        root = try container.decode(SplitNode.self, forKey: .root)
+        focusedTerminal = try container.decode(String.self, forKey: .focusedTerminal)
+        pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    }
 }
 
 extension Layout {

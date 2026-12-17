@@ -98,4 +98,23 @@ struct LayoutSaverTests {
         await saver.waitUntilIdle()
         #expect(saved == 2)
     }
+
+    @Test func conflictReplayKeepsPins() async throws {
+        let api = FakeHcAPI()
+        let saver = LayoutSaver(api: api, name: "herding-ghosts.layout")
+        let start = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2"))
+        try await api.writeBehindTheBack(start)
+        _ = try await saver.load()
+
+        // Another client pins both Tabs; this one unpins b1 and pins b2 again.
+        var theirs = start
+        theirs.apply(.setPinned(tab: b1, pinned: true))
+        theirs.apply(.setPinned(tab: b2, pinned: true))
+        try await api.writeBehindTheBack(theirs)
+        saver.record(.setPinned(tab: b1, pinned: false))
+        saver.record(.setPinned(tab: b2, pinned: true))
+        await saver.waitUntilIdle()
+
+        #expect(try await api.savedLayout?.spaces[0].tabs.map(\.pinned) == [false, true])
+    }
 }

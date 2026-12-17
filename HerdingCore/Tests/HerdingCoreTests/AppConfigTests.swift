@@ -110,4 +110,15 @@ struct AppConfigTests {
         #expect(error?.message.contains("notifications") == true)
         #expect(self.error("new_tab_command = [1]")?.line == 1)
     }
+
+    @Test func pinTabDefaults() throws {
+        #expect(Action.pinTab.rawValue == "pin_tab")
+        #expect(Action.pinTab.title == "Pin or Unpin Tab")
+        #expect(AppConfig.defaults.keys[.pinTab] == (try Shortcut(parsing: "cmd+shift+p")))
+    }
+
+    @Test func defaultsBindNoShortcutTwice() {
+        let shortcuts = Array(AppConfig.defaults.keys.values)
+        #expect(Set(shortcuts).count == shortcuts.count)
+    }
 }

@@ -11,14 +11,12 @@ struct SidebarView: View {
         // A plain scroll view, not a sidebar List: a List draws its own background, and the window's one material must show here and in the titlebar strip alike.
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
+                // Groups (Pinned) show each Tab again; renaming happens in its Space's section.
+                ForEach(controller.sidebarGroups) { group in
+                    sectionView(group, renamable: false)
+                }
                 ForEach(controller.sidebarSections) { section in
-                    DisclosureGroup(isExpanded: expanded(section.id)) {
-                        ForEach(section.rows) { row in
-                            rowView(row)
-                        }
-                    } label: {
-                        header(section)
-                    }
+                    sectionView(section, renamable: true)
                 }
             }
             .padding(.horizontal, 10)
@@ -37,6 +35,16 @@ struct SidebarView: View {
             }
             .menuStyle(.borderlessButton)
             .padding(8)
+        }
+    }
+
+    private func sectionView(_ section: SidebarSection, renamable: Bool) -> some View {
+        DisclosureGroup(isExpanded: expanded(section.id)) {
+            ForEach(section.rows) { row in
+                rowView(row, renamable: renamable)
+            }
+        } label: {
+            header(section)
         }
     }
 
@@ -93,9 +101,9 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: SidebarRow) -> some View {
+    private func rowView(_ row: SidebarRow, renamable: Bool) -> some View {
         HStack(spacing: 6) {
-            if case .tab(let tab) = row.kind, model.renaming == .tab(tab) {
+            if renamable, case .tab(let tab) = row.kind, model.renaming == .tab(tab) {
                 RenameField(initial: tabName(tab) ?? row.title) { name in
                     Task { await controller.rename(tab: tab, to: name) }
                     model.renaming = nil

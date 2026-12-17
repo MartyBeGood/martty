@@ -128,6 +128,26 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
     return sections
 }
 
+/// The groups above the Space sections: "Pinned" (when any Tab is pinned), one row per pinned Tab in layout order titled "Space › Tab". Titles, status and focus come from the Tab's row in `sections`.
+public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [SidebarSection]) -> [SidebarSection] {
+    var pinned: [SidebarRow] = []
+    for space in layout.spaces {
+        guard let section = sections.first(where: { $0.space == space.id }) else { continue }
+        for tab in space.tabs where tab.pinned {
+            guard let row = section.rows.first(where: { $0.kind == .tab(tab.id) }) else { continue }
+            pinned.append(SidebarRow(
+                id: "pinned:\(tab.id.raw)", kind: .tab(tab.id), title: "\(section.title) › \(row.title)",
+                status: row.status, depth: 0, isFocused: row.isFocused
+            ))
+        }
+    }
+    guard !pinned.isEmpty else { return [] }
+    return [SidebarSection(
+        id: "pinned", space: nil, title: "Pinned", machine: nil, isDisconnected: false, isUnsorted: false,
+        rows: pinned, agentCount: pinned.count { $0.status != nil }
+    )]
+}
+
 /// A Terminal's own name for a row: its status title, else its title, else its command, else its address.
 private func title(_ info: TerminalInfo) -> String {
     if let title = info.status?.title, !title.isEmpty { return Naming.terminalTitle(title) }

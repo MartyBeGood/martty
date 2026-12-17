@@ -13,7 +13,7 @@ struct AppCommands: Commands {
             items([.newSpace, .renameSpace, .closeSpace, .nextSpace, .prevSpace])
         }
         CommandMenu("Tab") {
-            items([.newTab, .renameTab, .nextTab, .prevTab])
+            items([.newTab, .renameTab, .pinTab, .nextTab, .prevTab])
         }
         CommandMenu("Pane") {
             items([.splitRight, .splitDown, .focusLeft, .focusRight, .focusUp, .focusDown, .detachPane, .closePane])

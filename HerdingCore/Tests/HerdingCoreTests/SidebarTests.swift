@@ -20,6 +20,10 @@ struct SidebarTests {
         sidebar(layout: layout, store: store, machines: machines, home: "/Users/me", isRepoRoot: { $0 == "/src/app" })
     }
 
+    private func groups(_ layout: Layout, _ store: TerminalStore) -> [SidebarSection] {
+        sidebarGroups(layout: layout, store: store, sections: sections(layout, store))
+    }
+
     @Test func oneSectionPerSpaceInLayoutOrder() {
         let layout = layout(
             .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
@@ -123,5 +127,52 @@ struct SidebarTests {
         let result = sections(layout, store(), machines: machines)
         #expect(result.map(\.isDisconnected) == [false, true, true])
         #expect(result.map(\.machine) == ["devbox", "test", "gone"])
+    }
+
+    // MARK: Pinned
+
+    @Test func noGroupsWhenNothingIsPinned() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        #expect(groups(layout, store(info("t1"))).isEmpty)
+    }
+
+    @Test func pinnedTabsInLayoutOrderTitledSpaceAndTab() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .renameSpace(s1, "app"),
+            .renameTab(b2, "tests"),
+            .addSpace(id: s2, machine: "devbox", tab: b3, terminal: "devbox/t3"),
+            .renameSpace(s2, "remote"),
+            .setPinned(tab: b3, pinned: true),
+            .setPinned(tab: b1, pinned: true),
+            .setPinned(tab: b2, pinned: true),
+            .focusTab(b2)
+        )
+        let store = store(info("t1", status: "blocked"), info("t2"), info("devbox/t3"))
+        let result = groups(layout, store)
+        #expect(result.count == 1)
+        let pinned = result[0]
+        #expect(pinned.id == "pinned")
+        #expect(pinned.title == "Pinned")
+        #expect(pinned.space == nil)
+        #expect(pinned.machine == nil)
+        #expect(!pinned.isUnsorted)
+        #expect(pinned.rows.map(\.id) == ["pinned:\(b1.raw)", "pinned:\(b2.raw)", "pinned:\(b3.raw)"])
+        #expect(pinned.rows.map(\.kind) == [.tab(b1), .tab(b2), .tab(b3)])
+        #expect(pinned.rows.map(\.title) == ["app › 1", "app › tests", "remote › 1"])
+        #expect(pinned.rows.map(\.status) == [.blocked, nil, nil])
+        #expect(pinned.rows.map(\.isFocused) == [false, true, false])
+        #expect(pinned.rows.allSatisfy { $0.depth == 0 })
+    }
+
+    @Test func pinningLeavesSectionsAndThePaletteUnchanged() {
+        let plain = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2"))
+        var pinned = plain
+        pinned.apply(.setPinned(tab: b1, pinned: true))
+        let store = store(info("t1"), info("t2"))
+        #expect(sections(pinned, store) == sections(plain, store))
+        let keys = AppConfig.defaults.keys
+        #expect(paletteItems(sections: sections(pinned, store), keys: keys) == paletteItems(sections: sections(plain, store), keys: keys))
     }
 }

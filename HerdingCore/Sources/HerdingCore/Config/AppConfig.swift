@@ -7,6 +7,7 @@ public enum Action: String, CaseIterable, Sendable {
     case nextTab = "next_tab", prevTab = "prev_tab", nextSpace = "next_space", prevSpace = "prev_space"
     case focusLeft = "focus_left", focusRight = "focus_right", focusUp = "focus_up", focusDown = "focus_down"
     case renameTab = "rename_tab", renameSpace = "rename_space", commandPalette = "command_palette", toggleSidebar = "toggle_sidebar"
+    case pinTab = "pin_tab"
 
     /// The name in menus and the command palette.
     public var title: String {
@@ -30,6 +31,7 @@ public enum Action: String, CaseIterable, Sendable {
         case .renameSpace: "Rename Space"
         case .commandPalette: "Command Palette"
         case .toggleSidebar: "Toggle Sidebar"
+        case .pinTab: "Pin or Unpin Tab"
         }
     }
 }
@@ -55,6 +57,7 @@ public struct AppConfig: Equatable, Sendable {
             .nextTab: "cmd+shift+]", .prevTab: "cmd+shift+[", .nextSpace: "ctrl+cmd+down", .prevSpace: "ctrl+cmd+up",
             .focusLeft: "cmd+alt+left", .focusRight: "cmd+alt+right", .focusUp: "cmd+alt+up", .focusDown: "cmd+alt+down",
             .renameTab: "cmd+shift+r", .renameSpace: "cmd+shift+e", .commandPalette: "cmd+k", .toggleSidebar: "cmd+b",
+            .pinTab: "cmd+shift+p",
         ]
         return AppConfig(newTabCommand: [], notifications: true, sidebarWidth: 240, keys: keys.mapValues { try! Shortcut(parsing: $0) })
     }()
