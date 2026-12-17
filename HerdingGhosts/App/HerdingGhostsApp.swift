@@ -48,6 +48,8 @@ final class AppModel {
     var sidebarVisible = true
     /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
     var renaming: Rename?
+    /// While the command palette is open app shortcuts are off, as while renaming.
+    var paletteOpen = false
     var closing: Close?
 
     var controller: WorkspaceController? {
@@ -103,7 +105,7 @@ final class AppModel {
         case .renameSpace:
             renaming = layout.focusedSpace.map { .space($0) }
         case .commandPalette:
-            break
+            paletteOpen.toggle()
         case .closePane:
             guard let terminal = layout.focusedTab?.focusedTerminal else { return }
             if controller.needsCloseConfirmation(terminal: terminal) {
@@ -115,6 +117,18 @@ final class AppModel {
             closing = layout.focusedSpace.map { .space($0) }
         default:
             Task { await controller.perform(action) }
+        }
+    }
+
+    /// Runs a palette entry after closing the palette.
+    func perform(_ item: PaletteItem) {
+        paletteOpen = false
+        guard let controller else { return }
+        switch item.target {
+        case .action(let action): trigger(action)
+        case .space(let space): controller.focus(space: space)
+        case .tab(let tab): controller.focus(tab: tab)
+        case .terminal(let terminal): Task { await controller.open(terminal: terminal) }
         }
     }
 }

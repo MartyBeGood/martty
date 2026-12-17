@@ -68,7 +68,19 @@ private struct WorkspaceView: View {
                 }
             }
         }
+        .overlay(alignment: .top) {
+            if model.paletteOpen {
+                CommandPaletteView(model: model, controller: controller)
+                    .padding(.top, 60)
+            }
+        }
         .navigationTitle(title)
+        .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
+            // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
+            guard !editing, let terminal = controller.layout.focusedTab?.focusedTerminal else { return }
+            let surface = cache.surface(for: terminal)
+            surface.window?.makeFirstResponder(surface)
+        }
         .onChange(of: focusedSpace.map { Set($0.tabs.flatMap(\.root.terminals)) } ?? [], initial: true) { _, shown in
             cache.retain(only: shown)
         }

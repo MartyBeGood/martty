@@ -26,7 +26,7 @@ struct AppCommands: Commands {
     private func items(_ actions: [Action]) -> some View {
         ForEach(actions, id: \.self) { action in
             let button = Button(action.title) { model.trigger(action) }
-                .disabled(model.controller == nil || model.renaming != nil)
+                .disabled(model.controller == nil || model.renaming != nil || model.paletteOpen)
             if let shortcut = model.config.keys[action] {
                 button.keyboardShortcut(shortcut.keyboardShortcut)
             } else {
