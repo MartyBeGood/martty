@@ -1,0 +1,38 @@
+/// Herdr.app's automatic names for Spaces and Tabs.
+public enum Naming {
+    /// The explicit name, else from the first Pane's Terminal (`foregroundCwd ?? cwd`): the enclosing repo's folder for a local Space, else the folder; `~` at home.
+    public static func spaceName(_ space: Space, terminals: [String: TerminalInfo], home: String, isRepoRoot: (String) -> Bool) -> String {
+        if let name = space.name { return name }
+        guard let first = space.tabs.first?.root.terminals.first else { return "" }
+        guard let info = terminals[first], let path = info.foregroundCwd ?? info.cwd else { return first }
+        // TODO: remote Space names use the folder name; upgrade path: ask the Machine via machine.exec git rev-parse --show-toplevel and cache it
+        if space.machine == nil {
+            var candidate = path
+            while candidate.count > 1 {
+                if isRepoRoot(candidate) { return lastComponent(candidate) }
+                candidate = parent(of: candidate)
+            }
+            if path == home { return "~" }
+        }
+        return lastComponent(path)
+    }
+
+    /// The explicit name, else the focused Terminal's status title, else its title, else its 1-based position.
+    public static func tabName(_ tab: Tab, position: Int, terminals: [String: TerminalInfo]) -> String {
+        if let name = tab.name { return name }
+        let info = terminals[tab.focusedTerminal]
+        if let title = info?.status?.title, !title.isEmpty { return title }
+        if let title = info?.title, !title.isEmpty { return title }
+        return "\(position)"
+    }
+
+    private static func lastComponent(_ path: String) -> String {
+        let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        return trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+    }
+
+    private static func parent(of path: String) -> String {
+        guard let slash = path.dropLast().lastIndex(of: "/") else { return "/" }
+        return slash == path.startIndex ? "/" : String(path[..<slash])
+    }
+}

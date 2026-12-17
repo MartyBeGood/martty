@@ -1,0 +1,109 @@
+/// One change to the layout. Every edit names its targets, so replaying it on a fresher layout never makes new IDs.
+public enum LayoutEdit: Codable, Sendable, Equatable {
+    case addSpace(id: SpaceID, machine: String?, tab: TabID, terminal: String)
+    case addTab(space: SpaceID, tab: TabID, terminal: String)
+    case split(target: String, axis: Axis, newTerminal: String)
+    case remove(terminal: String)
+    case removeSpace(SpaceID)
+    case focusTerminal(String)
+    case focusTab(TabID)
+    case focusSpace(SpaceID)
+    case renameSpace(SpaceID, String)
+    case renameTab(TabID, String)
+    case setRatio(tab: TabID, path: [SplitStep], ratio: Double)
+    /// Removes Panes whose Terminal is not in `keeping`, only in Spaces whose Machine is in `machines` (those whose snapshot is authoritative).
+    case prune(keeping: Set<String>, machines: Set<String?>)
+}
+
+extension Layout {
+    /// Applies `edit`, keeping the invariants: no empty Tab or Space, focus on existing items. A no-op when its targets are missing.
+    public mutating func apply(_ edit: LayoutEdit) {
+        switch edit {
+        case .addSpace(let id, let machine, let tab, let terminal):
+            guard !spaces.contains(where: { $0.id == id }), !hasTab(tab), !allTerminals.contains(terminal) else { return }
+            spaces.append(Space(id: id, machine: machine, name: nil, tabs: [Tab(id: tab, name: nil, root: .pane(terminal: terminal), focusedTerminal: terminal)], focusedTab: tab))
+            focusedSpace = id
+        case .addTab(let spaceID, let tab, let terminal):
+            guard let s = spaces.firstIndex(where: { $0.id == spaceID }), !hasTab(tab), !allTerminals.contains(terminal) else { return }
+            spaces[s].tabs.append(Tab(id: tab, name: nil, root: .pane(terminal: terminal), focusedTerminal: terminal))
+            spaces[s].focusedTab = tab
+            focusedSpace = spaceID
+        case .split(let target, let axis, let newTerminal):
+            guard let (s, t) = indices(of: target), !allTerminals.contains(newTerminal) else { return }
+            spaces[s].tabs[t].root = spaces[s].tabs[t].root.replacing(target, with: .split(axis: axis, ratio: 0.5, first: .pane(terminal: target), second: .pane(terminal: newTerminal)))
+            spaces[s].tabs[t].focusedTerminal = newTerminal
+        case .remove(let terminal):
+            remove(terminal)
+        case .removeSpace(let id):
+            guard let s = spaces.firstIndex(where: { $0.id == id }) else { return }
+            removeSpace(at: s)
+        case .focusTerminal(let terminal):
+            guard let (s, t) = indices(of: terminal) else { return }
+            spaces[s].tabs[t].focusedTerminal = terminal
+            spaces[s].focusedTab = spaces[s].tabs[t].id
+            focusedSpace = spaces[s].id
+        case .focusTab(let tab):
+            guard let s = spaces.firstIndex(where: { $0.tabs.contains { $0.id == tab } }) else { return }
+            spaces[s].focusedTab = tab
+            focusedSpace = spaces[s].id
+        case .focusSpace(let id):
+            guard spaces.contains(where: { $0.id == id }) else { return }
+            focusedSpace = id
+        case .renameSpace(let id, let name):
+            guard let s = spaces.firstIndex(where: { $0.id == id }) else { return }
+            spaces[s].name = name.isEmpty ? nil : name
+        case .renameTab(let tab, let name):
+            guard let (s, t) = indices(of: tab) else { return }
+            spaces[s].tabs[t].name = name.isEmpty ? nil : name
+        case .setRatio(let tab, let path, let ratio):
+            guard let (s, t) = indices(of: tab) else { return }
+            spaces[s].tabs[t].root = spaces[s].tabs[t].root.settingRatio(min(max(ratio, 0.1), 0.9), at: path[...])
+        case .prune(let keeping, let machines):
+            let doomed = spaces.filter { machines.contains($0.machine) }.flatMap { $0.tabs.flatMap(\.root.terminals) }.filter { !keeping.contains($0) }
+            for terminal in doomed { remove(terminal) }
+        }
+    }
+
+    private func hasTab(_ id: TabID) -> Bool {
+        spaces.contains { $0.tabs.contains { $0.id == id } }
+    }
+
+    private func indices(of terminal: String) -> (Int, Int)? {
+        for (s, space) in spaces.enumerated() {
+            if let t = space.tabs.firstIndex(where: { $0.root.terminals.contains(terminal) }) { return (s, t) }
+        }
+        return nil
+    }
+
+    private func indices(of tab: TabID) -> (Int, Int)? {
+        for (s, space) in spaces.enumerated() {
+            if let t = space.tabs.firstIndex(where: { $0.id == tab }) { return (s, t) }
+        }
+        return nil
+    }
+
+    private mutating func remove(_ terminal: String) {
+        guard let (s, t) = indices(of: terminal) else { return }
+        if let removed = spaces[s].tabs[t].root.removing(terminal) {
+            spaces[s].tabs[t].root = removed.tree
+            if spaces[s].tabs[t].focusedTerminal == terminal {
+                spaces[s].tabs[t].focusedTerminal = removed.sibling.terminals[0]
+            }
+            return
+        }
+        if spaces[s].tabs.count == 1 {
+            removeSpace(at: s)
+            return
+        }
+        let removedTab = spaces[s].tabs.remove(at: t)
+        if spaces[s].focusedTab == removedTab.id {
+            spaces[s].focusedTab = spaces[s].tabs[max(t - 1, 0)].id
+        }
+    }
+
+    private mutating func removeSpace(at s: Int) {
+        let removed = spaces.remove(at: s)
+        guard focusedSpace == removed.id else { return }
+        focusedSpace = spaces.isEmpty ? nil : spaces[max(s - 1, 0)].id
+    }
+}

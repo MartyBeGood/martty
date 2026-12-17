@@ -1,0 +1,209 @@
+import Foundation
+import Testing
+@testable import HerdingCore
+
+let s1 = SpaceID(raw: "sp000000000001")
+let s2 = SpaceID(raw: "sp000000000002")
+let s3 = SpaceID(raw: "sp000000000003")
+let b1 = TabID(raw: "tb000000000001")
+let b2 = TabID(raw: "tb000000000002")
+let b3 = TabID(raw: "tb000000000003")
+
+/// A layout built by edits, as the controller builds it.
+func layout(_ edits: LayoutEdit...) -> Layout {
+    var layout = Layout()
+    for edit in edits { layout.apply(edit) }
+    return layout
+}
+
+struct LayoutTests {
+    @Test func idsAreRandomWithPrefix() {
+        let id = SpaceID.random()
+        #expect(id.raw.hasPrefix("sp"))
+        #expect(id.raw.count == 14)
+        #expect(id.raw.dropFirst(2).allSatisfy { $0.isHexDigit })
+        #expect(id != SpaceID.random())
+        #expect(TabID.random().raw.hasPrefix("tb"))
+    }
+
+    @Test func roundTripsThroughCodable() throws {
+        var original = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .addSpace(id: s2, machine: "devbox", tab: b2, terminal: "devbox/t1"),
+            .renameSpace(s2, "remote")
+        )
+        original.apply(.setRatio(tab: b1, path: [], ratio: 0.3))
+        let data = try JSONEncoder().encode(original)
+        #expect(try JSONDecoder().decode(Layout.self, from: data) == original)
+        // IDs are stored as plain strings.
+        #expect(String(decoding: data, as: UTF8.self).contains(#""sp000000000001""#))
+    }
+
+    @Test func editsRoundTripThroughCodable() throws {
+        let edits: [LayoutEdit] = [
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .removeSpace(s1),
+            .setRatio(tab: b1, path: [.second, .first], ratio: 0.4),
+            .prune(keeping: ["t1"], machines: [nil, "devbox"]),
+        ]
+        #expect(try JSONDecoder().decode([LayoutEdit].self, from: JSONEncoder().encode(edits)) == edits)
+    }
+
+    @Test func addSpaceFocusesIt() {
+        let result = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        #expect(result.focusedSpace == s1)
+        #expect(result.focusedTab?.id == b1)
+        #expect(result.focusedTab?.focusedTerminal == "t1")
+        #expect(result.allTerminals == ["t1"])
+    }
+
+    @Test func splitThenRemoveRestoresTheTree() {
+        let original = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        var edited = original
+        edited.apply(.split(target: "t1", axis: .vertical, newTerminal: "t2"))
+        #expect(edited.focusedTab?.root == .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t1"), second: .pane(terminal: "t2")))
+        #expect(edited.focusedTab?.focusedTerminal == "t2")
+        edited.apply(.remove(terminal: "t2"))
+        #expect(edited == original)
+    }
+
+    @Test func removingTheLastPaneRemovesTabThenSpace() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"),
+            .addTab(space: s2, tab: b3, terminal: "t3")
+        )
+        result.apply(.remove(terminal: "t3"))
+        #expect(result.spaces.map(\.id) == [s1, s2])
+        #expect(result.spaces[1].tabs.map(\.id) == [b2])
+        #expect(result.spaces[1].focusedTab == b2)
+
+        result.apply(.remove(terminal: "t2"))
+        #expect(result.spaces.map(\.id) == [s1])
+        #expect(result.focusedSpace == s1)
+    }
+
+    @Test func removingFocusedSpaceFocusesThePreviousOne() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"),
+            .addSpace(id: s3, machine: nil, tab: b3, terminal: "t3"),
+            .focusSpace(s2)
+        )
+        result.apply(.removeSpace(s2))
+        #expect(result.focusedSpace == s1)
+        result.apply(.removeSpace(s1))
+        #expect(result.focusedSpace == s3)
+        result.apply(.removeSpace(s3))
+        #expect(result.focusedSpace == nil)
+        #expect(result.focusedTab == nil)
+    }
+
+    @Test func removingAFocusedPaneFocusesItsNeighbor() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "a"),
+            .split(target: "a", axis: .horizontal, newTerminal: "b"),
+            .split(target: "b", axis: .vertical, newTerminal: "c")
+        )
+        #expect(result.focusedTab?.focusedTerminal == "c")
+        result.apply(.remove(terminal: "c"))
+        #expect(result.focusedTab?.focusedTerminal == "b")
+    }
+
+    @Test func neighborFollowsGeometry() {
+        // [a | [b / c]]
+        let result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "a"),
+            .split(target: "a", axis: .horizontal, newTerminal: "b"),
+            .split(target: "b", axis: .vertical, newTerminal: "c")
+        )
+        #expect(result.neighbor(of: "a", .right) == "b")
+        #expect(result.neighbor(of: "c", .left) == "a")
+        #expect(result.neighbor(of: "b", .down) == "c")
+        #expect(result.neighbor(of: "c", .up) == "b")
+        #expect(result.neighbor(of: "a", .left) == nil)
+        #expect(result.neighbor(of: "b", .right) == nil)
+        #expect(result.neighbor(of: "missing", .right) == nil)
+    }
+
+    @Test func setRatioFollowsThePathAndClamps() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "a"),
+            .split(target: "a", axis: .horizontal, newTerminal: "b"),
+            .split(target: "b", axis: .vertical, newTerminal: "c")
+        )
+        result.apply(.setRatio(tab: b1, path: [.second], ratio: 0.25))
+        result.apply(.setRatio(tab: b1, path: [], ratio: 0.95))
+        #expect(result.focusedTab?.root == .split(
+            axis: .horizontal, ratio: 0.9, first: .pane(terminal: "a"),
+            second: .split(axis: .vertical, ratio: 0.25, first: .pane(terminal: "b"), second: .pane(terminal: "c"))
+        ))
+        result.apply(.setRatio(tab: b1, path: [.second], ratio: 0.01))
+        guard case .split(_, _, _, .split(_, let ratio, _, _)) = result.focusedTab?.root else {
+            Issue.record("tree changed shape")
+            return
+        }
+        #expect(ratio == 0.1)
+        let before = result
+        result.apply(.setRatio(tab: b1, path: [.first], ratio: 0.5)) // a pane, not a split
+        #expect(result == before)
+    }
+
+    @Test func pruneOnlyTouchesAuthoritativeMachines() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .addSpace(id: s2, machine: "devbox", tab: b2, terminal: "devbox/t1")
+        )
+        result.apply(.prune(keeping: ["t1"], machines: [nil]))
+        #expect(result.allTerminals == ["t1", "devbox/t1"])
+        result.apply(.prune(keeping: ["t1"], machines: [nil, "devbox"]))
+        #expect(result.allTerminals == ["t1"])
+        #expect(result.spaces.map(\.id) == [s1])
+    }
+
+    @Test func replayingAddTabWithoutItsSpaceIsANoOp() {
+        var result = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let before = result
+        result.apply(.addTab(space: s2, tab: b2, terminal: "t2"))
+        #expect(result == before)
+        result.apply(.addTab(space: s1, tab: b1, terminal: "t2")) // tab id already used
+        #expect(result == before)
+        result.apply(.split(target: "missing", axis: .horizontal, newTerminal: "t3"))
+        result.apply(.remove(terminal: "missing"))
+        result.apply(.focusTab(b3))
+        result.apply(.renameTab(b3, "x"))
+        #expect(result == before)
+    }
+
+    @Test func focusEditsMoveFocus() throws {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3")
+        )
+        result.apply(.focusTerminal("t1"))
+        #expect(result.focusedSpace == s1)
+        #expect(result.focusedTab?.id == b1)
+        result.apply(.focusTab(b2))
+        #expect(result.focusedTab?.id == b2)
+        result.apply(.focusSpace(s2))
+        #expect(result.focusedTab?.id == b3)
+        let located = try #require(result.locate(terminal: "t2"))
+        #expect(located.0 == s1)
+        #expect(located.1 == b2)
+    }
+
+    @Test func emptyNamesBecomeNil() {
+        var result = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        result.apply(.renameSpace(s1, "work"))
+        result.apply(.renameTab(b1, "build"))
+        #expect(result.spaces[0].name == "work")
+        #expect(result.spaces[0].tabs[0].name == "build")
+        result.apply(.renameSpace(s1, ""))
+        result.apply(.renameTab(b1, ""))
+        #expect(result.spaces[0].name == nil)
+        #expect(result.spaces[0].tabs[0].name == nil)
+    }
+}
