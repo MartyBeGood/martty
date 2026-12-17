@@ -7,8 +7,11 @@ let package = Package(
     products: [
         .library(name: "HerdingCore", targets: ["HerdingCore"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/LebJe/TOMLKit.git", exact: "0.6.0"),
+    ],
     targets: [
-        .target(name: "HerdingCore"),
+        .target(name: "HerdingCore", dependencies: ["TOMLKit"]),
         .testTarget(name: "HerdingCoreTests", dependencies: ["HerdingCore"], resources: [.copy("Fixtures")]),
     ]
 )
