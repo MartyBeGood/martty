@@ -29,6 +29,8 @@ public final class WorkspaceController {
     @ObservationIgnored private let isRepoRoot: (String) -> Bool
     @ObservationIgnored private var api: HcAPI?
     @ObservationIgnored private var saver: LayoutSaver?
+    /// What `problem` is about, so the next success of that kind clears it.
+    @ObservationIgnored private var problemKind: ProblemKind?
     /// Terminals already reattached automatically in their current live period.
     @ObservationIgnored private var reattached: Set<String> = []
 
@@ -52,12 +54,13 @@ public final class WorkspaceController {
         self.api = api
         let saver = LayoutSaver(api: api, name: Self.docName)
         saver.onReload = { [weak self] in self?.layout = $0 }
-        saver.onProblem = { [weak self] in self?.problem = $0 }
+        saver.onProblem = { [weak self] in self?.report(.layout, $0) }
         do {
             layout = try await saver.load()
             self.saver = saver
+            resolve(.connection, .layout)
         } catch {
-            problem = "The layout could not be read: \(error)"
+            report(.layout, "The layout could not be read: \(error)")
         }
         let refresher = Task { [weak self] in
             while !Task.isCancelled {
@@ -196,15 +199,17 @@ public final class WorkspaceController {
     /// Starts `config.newTabCommand` labelled for its Pane, in `cwdFrom`'s directory when that Terminal is on `machine`. Sets `problem` and returns nil on failure.
     private func run(on machine: String?, cwdFrom terminal: String?, space: SpaceID, tab: TabID) async -> String? {
         guard let api else {
-            problem = "Not connected to hc."
+            report(.connection, "Not connected to hc.")
             return nil
         }
         let info = terminal.flatMap { store.terminals[$0] }
         let cwd = info.flatMap { $0.machine == machine ? $0.foregroundCwd ?? $0.cwd : nil }
         do {
-            return try await api.run(on: machine, argv: config.newTabCommand, cwd: cwd, labels: labels(space, tab))
+            let address = try await api.run(on: machine, argv: config.newTabCommand, cwd: cwd, labels: labels(space, tab))
+            resolve(.request)
+            return address
         } catch {
-            problem = "Could not start a terminal: \(error)"
+            report(.request, "Could not start a terminal: \(error)")
             return nil
         }
     }
@@ -216,7 +221,7 @@ public final class WorkspaceController {
     /// Kills each Terminal; their finish events close the Panes.
     private func kill(_ terminals: [String]) async -> Bool {
         guard let api else {
-            problem = "Not connected to hc."
+            report(.connection, "Not connected to hc.")
             return false
         }
         var failed = false
@@ -224,10 +229,11 @@ public final class WorkspaceController {
             do {
                 try await api.kill(terminal)
             } catch {
-                problem = "Could not end \(terminal): \(error)"
+                report(.request, "Could not end \(terminal): \(error)")
                 failed = true
             }
         }
+        if !failed { resolve(.request) }
         return !failed
     }
 
@@ -238,14 +244,15 @@ public final class WorkspaceController {
 
     private func setLabels(_ terminal: String, _ labels: [String: String]) async -> Bool {
         guard let api else {
-            problem = "Not connected to hc."
+            report(.connection, "Not connected to hc.")
             return false
         }
         do {
             try await api.label(terminal, labels)
+            resolve(.request)
             return true
         } catch {
-            problem = "Could not label \(terminal): \(error)"
+            report(.request, "Could not label \(terminal): \(error)")
             return false
         }
     }
@@ -328,5 +335,28 @@ public final class WorkspaceController {
 
     public func apply(config: AppConfig) {
         self.config = config
+    }
+
+    public func dismissProblem() {
+        problem = nil
+        problemKind = nil
+    }
+
+    private enum ProblemKind {
+        /// No hc connection; cleared when a session pair loads the layout.
+        case connection
+        /// Reading or saving the layout doc; cleared when a session pair loads it.
+        case layout
+        /// A run, kill or label request; cleared by the next one that succeeds.
+        case request
+    }
+
+    private func report(_ kind: ProblemKind, _ message: String) {
+        problem = message
+        problemKind = kind
+    }
+
+    private func resolve(_ kinds: ProblemKind...) {
+        if let problemKind, kinds.contains(problemKind) { dismissProblem() }
     }
 }

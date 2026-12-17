@@ -1,9 +1,6 @@
 import AppKit
 import HerdingCore
-import os
 import SwiftUI
-
-private let log = Logger(subsystem: "local.herding-ghosts", category: "app")
 
 @main
 struct HerdingGhostsApp: App {
@@ -43,6 +40,12 @@ final class AppModel {
         case space(SpaceID)
     }
 
+    struct Problem: Identifiable {
+        let id: String
+        let message: String
+        let dismiss: () -> Void
+    }
+
     private(set) var startup = Startup.starting
     private(set) var config = AppConfig.defaults
     var sidebarVisible = true
@@ -52,6 +55,32 @@ final class AppModel {
     var paletteOpen = false
     var closing: Close?
     @ObservationIgnored private var notifier: Notifier?
+    @ObservationIgnored private var watcher: ConfigWatcher?
+    @ObservationIgnored private var runtime: GhosttyRuntime?
+    @ObservationIgnored private var configDirectory = URL(filePath: "/")
+    /// config.toml's last error; the last good config stays in force meanwhile.
+    private var configProblem: String?
+    /// libghostty's diagnostics for terminal.conf.
+    private var terminalProblem: String?
+    /// `SessionState.failed`, until the session connects.
+    private var sessionProblem: String?
+
+    var problems: [Problem] {
+        var problems: [Problem] = []
+        if let configProblem {
+            problems.append(Problem(id: "config", message: configProblem) { [weak self] in self?.configProblem = nil })
+        }
+        if let terminalProblem {
+            problems.append(Problem(id: "terminal", message: terminalProblem) { [weak self] in self?.terminalProblem = nil })
+        }
+        if let sessionProblem {
+            problems.append(Problem(id: "session", message: sessionProblem) { [weak self] in self?.sessionProblem = nil })
+        }
+        if let controller, let problem = controller.problem {
+            problems.append(Problem(id: "workspace", message: problem) { controller.dismissProblem() })
+        }
+        return problems
+    }
 
     var controller: WorkspaceController? {
         if case .running(let controller, _) = startup { controller } else { nil }
@@ -71,13 +100,14 @@ final class AppModel {
         do {
             _ = try AttachCommand.make(hcPath: hc, address: "t1")
             let home = NSHomeDirectory()
-            let terminalConf = ConfigPaths.directory(env: env, home: home).appending(path: "terminal.conf")
-            let runtime = try GhosttyRuntime(configFiles: TerminalConfig.files(userConfig: terminalConf, support: ConfigPaths.support()))
-            for diagnostic in runtime.diagnostics {
-                log.warning("terminal.conf: \(diagnostic, privacy: .public)")
-            }
+            configDirectory = ConfigPaths.directory(env: env, home: home)
+            loadAppConfig()
+            let runtime = try GhosttyRuntime(configFiles: terminalConfigFiles())
+            self.runtime = runtime
+            terminalProblem = diagnosticsProblem(runtime.diagnostics)
+            let session = HcSession(hcPath: hc)
             let controller = WorkspaceController(
-                session: HcSession(hcPath: hc), config: config, home: home,
+                session: session, config: config, home: home,
                 isRepoRoot: { FileManager.default.fileExists(atPath: $0 + "/.git") }
             )
             let cache = SurfaceCache(runtime: runtime, hcPath: hc, controller: controller) { [weak self] event in
@@ -92,6 +122,16 @@ final class AppModel {
             Task {
                 for await address in controller.reattachRequests { cache.restart(address) }
             }
+            Task {
+                for await state in session.states {
+                    switch state {
+                    case .failed(let message): sessionProblem = message
+                    case .connected: sessionProblem = nil
+                    case .connecting: break
+                    }
+                }
+            }
+            watcher = ConfigWatcher(directory: configDirectory) { [weak self] in self?.reloadConfig() }
         } catch {
             startup = .failed("Could not start: \(error)")
         }
@@ -122,6 +162,46 @@ final class AppModel {
         default:
             Task { await controller.perform(action) }
         }
+    }
+
+    /// Reads both config files again: config.toml into the app and the controller, terminal.conf into libghostty and every surface.
+    private func reloadConfig() {
+        loadAppConfig()
+        controller?.apply(config: config)
+        guard let runtime else { return }
+        do {
+            runtime.reload(configFiles: try terminalConfigFiles())
+            terminalProblem = diagnosticsProblem(runtime.diagnostics)
+        } catch {
+            terminalProblem = "Could not write the terminal config files: \(error)"
+        }
+    }
+
+    /// config.toml, or the defaults when it doesn't exist; on an error the previous config stays and `configProblem` names file and line.
+    private func loadAppConfig() {
+        let file = configDirectory.appending(path: "config.toml")
+        let shownPath = (file.path as NSString).abbreviatingWithTildeInPath
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            config = .defaults
+            configProblem = nil
+            return
+        }
+        do {
+            config = try AppConfig.parse(String(contentsOf: file, encoding: .utf8), file: shownPath)
+            configProblem = nil
+        } catch let error as ConfigError {
+            configProblem = "\(error.file)\(error.line.map { ":\($0)" } ?? ""): \(error.message)"
+        } catch {
+            configProblem = "\(shownPath): \(error.localizedDescription)"
+        }
+    }
+
+    private func terminalConfigFiles() throws -> [URL] {
+        try TerminalConfig.files(userConfig: configDirectory.appending(path: "terminal.conf"), support: ConfigPaths.support())
+    }
+
+    private func diagnosticsProblem(_ diagnostics: [String]) -> String? {
+        diagnostics.isEmpty ? nil : "terminal.conf: " + diagnostics.joined(separator: "\n")
     }
 
     /// Runs a palette entry after closing the palette.

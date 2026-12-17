@@ -218,6 +218,51 @@ struct WorkspaceControllerTests {
         #expect(await harness.api.runs.isEmpty)
     }
 
+    @Test func dismissProblemClearsIt() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
+        await harness.api.set(runError: HcError(code: -32000, kind: "spawn_failed", message: "spawn_failed"))
+        await harness.controller.perform(.newTab)
+        #expect(harness.controller.problem != nil)
+
+        harness.controller.dismissProblem()
+        #expect(harness.controller.problem == nil)
+    }
+
+    @Test func nextSuccessfulRequestClearsARequestProblem() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
+        await harness.api.set(runError: HcError(code: -32000, kind: "spawn_failed", message: "spawn_failed"))
+        await harness.controller.perform(.newTab)
+        #expect(harness.controller.problem != nil)
+
+        await harness.api.set(runError: nil)
+        await harness.controller.perform(.newTab)
+        #expect(harness.controller.problem == nil)
+    }
+
+    @Test func successfulRequestKeepsALayoutProblemUntilTheLayoutLoadsAgain() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
+        await harness.api.set(docSetError: HcClosed())
+        await harness.controller.perform(.newTab)
+        await harness.settle()
+        #expect(harness.controller.problem != nil)
+
+        await harness.api.set(docSetError: nil)
+        await harness.controller.perform(.splitRight)
+        await harness.settle()
+        #expect(harness.controller.problem != nil)
+
+        let second = await harness.session.push(harness.api)
+        harness.feed?.finish(throwing: HcClosed())
+        second.yield(.snapshot([live("t1")]))
+        #expect(await eventually { harness.controller.problem == nil })
+    }
+
     @Test func closePaneKillsAndTheFinishEventRemovesIt() async throws {
         let harness = Harness()
         defer { harness.stop() }

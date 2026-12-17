@@ -57,6 +57,10 @@ private struct WorkspaceView: View {
                     }
             }
             VStack(spacing: 0) {
+                if case let problems = model.problems, !problems.isEmpty {
+                    ProblemBanner(problems: problems)
+                    Divider()
+                }
                 if let space = focusedSpace {
                     TabBarView(model: model, controller: controller, space: space)
                     Divider()
@@ -75,6 +79,7 @@ private struct WorkspaceView: View {
             }
         }
         .navigationTitle(title)
+        .onChange(of: model.config.sidebarWidth) { _, width in sidebarWidth = width }
         .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
             // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
             guard !editing, let terminal = controller.layout.focusedTab?.focusedTerminal else { return }
