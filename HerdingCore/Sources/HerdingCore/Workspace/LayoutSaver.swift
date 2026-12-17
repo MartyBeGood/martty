@@ -5,6 +5,8 @@ import Foundation
 public final class LayoutSaver {
     public var onReload: ((Layout) -> Void)?
     public var onProblem: ((String) -> Void)?
+    /// Called after each successful write.
+    public var onSaved: (() -> Void)?
     private let api: HcAPI
     private let name: String
     private var base = Layout()
@@ -53,6 +55,7 @@ public final class LayoutSaver {
                 base = layout
                 unsaved.removeFirst(sending)
                 conflicts = 0
+                onSaved?()
             } catch let error as HcError where error.kind == "conflict" {
                 conflicts += 1
                 guard conflicts < 3 else {

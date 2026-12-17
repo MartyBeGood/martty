@@ -55,6 +55,7 @@ public final class WorkspaceController {
         let saver = LayoutSaver(api: api, name: Self.docName)
         saver.onReload = { [weak self] in self?.layout = $0 }
         saver.onProblem = { [weak self] in self?.report(.layout, $0) }
+        saver.onSaved = { [weak self] in self?.resolve(.layout) }
         do {
             layout = try await saver.load()
             self.saver = saver
@@ -345,7 +346,7 @@ public final class WorkspaceController {
     private enum ProblemKind {
         /// No hc connection; cleared when a session pair loads the layout.
         case connection
-        /// Reading or saving the layout doc; cleared when a session pair loads it.
+        /// Reading or saving the layout doc; cleared when a session pair loads it or a later save succeeds.
         case layout
         /// A run, kill or label request; cleared by the next one that succeeds.
         case request

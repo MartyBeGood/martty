@@ -76,4 +76,26 @@ struct LayoutSaverTests {
         await saver.waitUntilIdle()
         #expect(try await api.savedLayout == layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .renameSpace(s1, "work")))
     }
+
+    @Test func onSavedFiresAfterEachSuccessfulSaveOnly() async throws {
+        let api = FakeHcAPI()
+        let saver = LayoutSaver(api: api, name: "herding-ghosts.layout")
+        var saved = 0
+        saver.onSaved = { saved += 1 }
+        _ = try await saver.load()
+
+        saver.record(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        await saver.waitUntilIdle()
+        #expect(saved == 1)
+
+        await api.set(docSetError: HcClosed())
+        saver.record(.renameSpace(s1, "work"))
+        await saver.waitUntilIdle()
+        #expect(saved == 1)
+
+        await api.set(docSetError: nil)
+        saver.record(.renameSpace(s1, "play"))
+        await saver.waitUntilIdle()
+        #expect(saved == 2)
+    }
 }

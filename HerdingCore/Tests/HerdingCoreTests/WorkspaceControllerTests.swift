@@ -243,24 +243,49 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.problem == nil)
     }
 
-    @Test func successfulRequestKeepsALayoutProblemUntilTheLayoutLoadsAgain() async throws {
+    @Test func layoutProblemClearsWhenALaterSaveSucceeds() async throws {
         let harness = Harness()
         defer { harness.stop() }
         try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
         await harness.api.set(docSetError: HcClosed())
-        await harness.controller.perform(.newTab)
+        await harness.controller.rename(tab: b1, to: "a")
         await harness.settle()
         #expect(harness.controller.problem != nil)
 
         await harness.api.set(docSetError: nil)
-        await harness.controller.perform(.splitRight)
+        await harness.controller.rename(tab: b1, to: "b")
+        await harness.settle()
+        #expect(harness.controller.problem == nil)
+    }
+
+    @Test func layoutProblemClearsWhenTheLayoutLoadsAgain() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
+        await harness.api.set(docSetError: HcClosed())
+        await harness.controller.rename(tab: b1, to: "a")
         await harness.settle()
         #expect(harness.controller.problem != nil)
 
+        await harness.api.set(docSetError: nil)
         let second = await harness.session.push(harness.api)
         harness.feed?.finish(throwing: HcClosed())
         second.yield(.snapshot([live("t1")]))
         #expect(await eventually { harness.controller.problem == nil })
+    }
+
+    @Test func successfulSaveKeepsARequestProblem() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1")])
+        await harness.api.set(runError: HcError(code: -32000, kind: "spawn_failed", message: "spawn_failed"))
+        await harness.controller.perform(.newTab)
+        #expect(harness.controller.problem != nil)
+
+        await harness.controller.rename(tab: b1, to: "a")
+        await harness.settle()
+        #expect(try await harness.saved?.spaces.first?.tabs.first?.name == "a")
+        #expect(harness.controller.problem != nil)
     }
 
     @Test func closePaneKillsAndTheFinishEventRemovesIt() async throws {
