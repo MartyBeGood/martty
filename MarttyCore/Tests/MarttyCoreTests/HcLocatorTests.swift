@@ -26,4 +26,21 @@ struct HcLocatorTests {
     @Test func locatorIgnoresRelativeOrEmptyCandidates() {
         #expect(HcLocator.resolve(env: ["HC_PATH": ""], loginShellLookup: { "hc" }, isExecutable: { _ in true }) == nil)
     }
+
+    /// A GUI launch gets a bare PATH; zsh adds dirs like ~/.local/bin in .zshrc, which only interactive shells read.
+    @Test func loginShellLookupReadsInteractiveConfig() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let bin = dir.appending(path: "bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hc = bin.appending(path: "hc")
+        try "#!/bin/sh\n".write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+        try "echo welcome\nalias hc=true\npath=(\"$ZDOTDIR/bin\" $path)\n".write(to: dir.appending(path: ".zshrc"), atomically: true, encoding: .utf8)
+        let env = ["HOME": dir.path, "ZDOTDIR": dir.path, "PATH": "/usr/bin:/bin"]
+
+        let url = HcLocator.resolve(env: env, loginShellLookup: { HcLocator.loginShellLookup(shell: "/bin/zsh", env: env) }, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+
+        #expect(url == hc)
+    }
 }

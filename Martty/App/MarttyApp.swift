@@ -91,10 +91,10 @@ final class AppModel {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, case .starting = startup else { return }
         let env = ProcessInfo.processInfo.environment
         let hc = await Task.detached {
-            HcLocator.resolve(env: env, loginShellLookup: { loginShellLookup(env: env) }, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+            HcLocator.resolve(env: env, loginShellLookup: { HcLocator.loginShellLookup(shell: env["SHELL"] ?? "/bin/zsh", env: env) }, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
         }.value
         guard let hc else {
-            startup = .failed("hc was not found. Set HC_PATH to its path, or make it findable by your login shell: $SHELL -lc 'command -v hc'.")
+            startup = .failed("hc was not found. Set HC_PATH to its path, or make it findable by your login shell: $SHELL -ilc '/usr/bin/which hc'.")
             return
         }
         do {
@@ -235,18 +235,4 @@ final class AppModel {
         case .terminal(let terminal): Task { await controller.open(terminal: terminal) }
         }
     }
-}
-
-/// `$SHELL -lc 'command -v hc'`: GUI apps don't get the shell's PATH.
-private func loginShellLookup(env: [String: String]) -> String? {
-    let process = Process()
-    process.executableURL = URL(filePath: env["SHELL"] ?? "/bin/zsh")
-    process.arguments = ["-lc", "command -v hc"]
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return nil }
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
 }

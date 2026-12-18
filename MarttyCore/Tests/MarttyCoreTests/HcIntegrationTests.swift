@@ -11,7 +11,7 @@ struct HcIntegrationTests {
         let env = ProcessInfo.processInfo.environment
         return try #require(HcLocator.resolve(
             env: env,
-            loginShellLookup: { loginShellLookup(shell: env["SHELL"] ?? "/bin/zsh") },
+            loginShellLookup: { HcLocator.loginShellLookup(shell: env["SHELL"] ?? "/bin/zsh", env: env) },
             isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }))
     }
 
@@ -127,17 +127,4 @@ struct HcIntegrationTests {
         #expect(model.diff?.last == DiffLine(kind: .added, text: "+new"))
         await connection.close()
     }
-}
-
-private func loginShellLookup(shell: String) -> String? {
-    let process = Process()
-    process.executableURL = URL(filePath: shell)
-    process.arguments = ["-lc", "command -v hc"]
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return nil }
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
 }
