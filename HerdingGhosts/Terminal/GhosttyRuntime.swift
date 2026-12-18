@@ -17,6 +17,7 @@ final class GhosttyRuntime {
     private(set) var diagnostics: [String] = []
     private var app: ghostty_app_t?
     private var config: ghostty_config_t?
+    private var appearanceObservation: NSKeyValueObservation?
 
     private static var didInitGhostty = false
 
@@ -50,6 +51,35 @@ final class GhosttyRuntime {
         center.addObserver(forName: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.app.map { ghostty_app_keyboard_changed($0) } }
         }
+        // Initially too, before any surface exists: new surfaces take the app's scheme.
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] application, _ in
+            MainActor.assumeIsolated { self?.setColorScheme(Self.colorScheme(for: application.effectiveAppearance)) }
+        }
+    }
+
+    /// Light or dark, for `theme = light:X,dark:Y` and programs' color-scheme reports (mode 2031).
+    static func colorScheme(for appearance: NSAppearance) -> ghostty_color_scheme_e {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
+    }
+
+    /// Each surface keeps its own scheme, so live ones (cached Panes in other Tabs too) are told as well as the app.
+    private func setColorScheme(_ scheme: ghostty_color_scheme_e) {
+        guard let app else { return }
+        ghostty_app_set_color_scheme(app, scheme)
+        for surface in SurfaceRegistry.liveSurfaces {
+            ghostty_surface_set_color_scheme(surface, scheme)
+        }
+    }
+
+    /// libghostty asks for a soft reload when a scheme changes: the current config again, which it resolves for the new scheme. A nil token means the app (and with it every surface).
+    private func softReload(surfaceToken: UInt?) {
+        guard let app, let config else { return }
+        guard let surfaceToken else {
+            ghostty_app_update_config(app, config)
+            return
+        }
+        guard let surface = SurfaceRegistry.liveView(for: surfaceToken)?.surface else { return }
+        ghostty_surface_update_config(surface, config)
     }
 
     isolated deinit {
@@ -98,7 +128,7 @@ final class GhosttyRuntime {
             userdata: userdata,
             supports_selection_clipboard: false,
             wakeup_cb: { userdata in GhosttyRuntime.wakeup(userdata) },
-            action_cb: { _, target, action in GhosttyRuntime.action(target: target, action: action) },
+            action_cb: { app, target, action in GhosttyRuntime.action(app: app, target: target, action: action) },
             read_clipboard_cb: { userdata, location, state, mimes, mimesLen, list in
                 GhosttyRuntime.readClipboard(userdata, location: location, state: state, mimes: mimes, mimesLen: mimesLen, list: list)
             },
@@ -128,7 +158,26 @@ final class GhosttyRuntime {
         }
     }
 
-    nonisolated private static func action(target: ghostty_target_s, action: ghostty_action_s) -> Bool {
+    nonisolated private static func action(app: ghostty_app_t?, target: ghostty_target_s, action: ghostty_action_s) -> Bool {
+        if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
+            // TODO: a hard reload (the reload_config binding) is dropped; upgrade path: reload terminal.conf as the file watcher does.
+            guard action.action.reload_config.soft, let app, let userdata = ghostty_app_userdata(app) else { return false }
+            let runtimeBits = UInt(bitPattern: userdata)
+            let surfaceToken: UInt?
+            if target.tag == GHOSTTY_TARGET_SURFACE {
+                guard let surface = target.target.surface else { return false }
+                surfaceToken = UInt(bitPattern: ghostty_surface_userdata(surface))
+            } else {
+                surfaceToken = nil
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let pointer = UnsafeMutableRawPointer(bitPattern: runtimeBits) else { return }
+                    Unmanaged<GhosttyRuntime>.fromOpaque(pointer).takeUnretainedValue().softReload(surfaceToken: surfaceToken)
+                }
+            }
+            return true
+        }
         guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface else { return false }
         let token = UInt(bitPattern: ghostty_surface_userdata(surface))
 
@@ -347,6 +396,11 @@ enum SurfaceRegistry {
 
     static func unregister(_ token: UInt) {
         entries[token] = nil
+    }
+
+    /// The current surfaces of every live view.
+    static var liveSurfaces: [ghostty_surface_t] {
+        entries.keys.compactMap { liveView(for: $0)?.surface }
     }
 
     /// The view for `token` while that token's surface is still the view's current one.
