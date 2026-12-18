@@ -22,6 +22,15 @@ struct TerminalConfigTests {
         #expect(try String(contentsOf: files[2], encoding: .utf8) == TerminalConfig.forced)
     }
 
+    @Test func baseKeepsGhosttysTextEditingKeys() {
+        for binding in [
+            "super+arrow_left=text:\\x01", "super+arrow_right=text:\\x05", "super+backspace=text:\\x15",
+            "alt+arrow_left=esc:b", "alt+arrow_right=esc:f",
+        ] {
+            #expect(TerminalConfig.base.contains("keybind = \(binding)\n"), "\(binding)")
+        }
+    }
+
     @Test func missingUserFileIsSkipped() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

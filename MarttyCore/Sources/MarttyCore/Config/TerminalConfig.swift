@@ -2,9 +2,14 @@ import Foundation
 
 /// The Ghostty config files around the user's terminal.conf.
 public enum TerminalConfig {
-    /// Loaded first: clears Ghostty's default bindings and binds the terminal-level keys.
+    /// Loaded first: clears Ghostty's default bindings and binds the terminal-level keys, keeping Ghostty's macOS text-editing ones (line start/end, delete line, word back/forward).
     public static let base = """
     keybind = clear
+    keybind = super+arrow_left=text:\\x01
+    keybind = super+arrow_right=text:\\x05
+    keybind = super+backspace=text:\\x15
+    keybind = alt+arrow_left=esc:b
+    keybind = alt+arrow_right=esc:f
     keybind = super+c=copy_to_clipboard
     keybind = super+v=paste_from_clipboard
     keybind = super+a=select_all
