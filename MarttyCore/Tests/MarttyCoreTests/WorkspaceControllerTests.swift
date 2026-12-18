@@ -49,6 +49,20 @@ final class Harness {
     }
 }
 
+/// A shell at its prompt.
+func idle(_ address: String, parent: String? = nil) -> TerminalInfo {
+    busyShell(address, name: "zsh", parent: parent)
+}
+
+/// A terminal whose own process is the foreground one, named `name`.
+func busyShell(_ address: String, name: String, parent: String? = nil) -> TerminalInfo {
+    var info = live(address, parent: parent)
+    info.pid = 10
+    info.foregroundPid = 10
+    info.foregroundName = name
+    return info
+}
+
 func live(_ address: String, cwd: String = "/tmp", foreground: String? = nil, parent: String? = nil, status: String? = nil) -> TerminalInfo {
     var info = terminal(address, status: status)
     info.cwd = cwd
@@ -303,14 +317,86 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.layout.spaces.isEmpty)
     }
 
-    @Test func needsCloseConfirmationWhenWorkingOrBlocked() async throws {
+    @Test func quietMeansIdleShell() async throws {
+        func shell(_ name: String, pid: Int32? = 10, foregroundPid: Int32? = 10, status: String? = nil) -> TerminalInfo {
+            var info = live("t1", status: status)
+            info.pid = pid
+            info.foregroundPid = foregroundPid
+            info.foregroundName = name
+            return info
+        }
+        #expect(shell("zsh").isQuiet)
+        #expect(!shell("vim", pid: 10, foregroundPid: 11).isQuiet)
+        #expect(!shell("claude").isQuiet)
+        #expect(!shell("zsh", status: "working").isQuiet)
+        #expect(!shell("zsh", status: "blocked").isQuiet)
+        #expect(shell("zsh", status: "done").isQuiet)
+        #expect(!shell("zsh", pid: nil).isQuiet)
+        #expect(!shell("zsh", foregroundPid: nil).isQuiet)
+
+        var unnamed = shell("zsh")
+        unnamed.foregroundName = nil
+        unnamed.argv = ["/bin/bash"]
+        #expect(unnamed.isQuiet)
+
         let harness = Harness()
         defer { harness.stop() }
-        try await harness.start(snapshot: [live("t1", status: "working"), live("t2", status: "blocked"), live("t3", status: "done"), live("t4")])
-        #expect(harness.controller.needsCloseConfirmation(terminal: "t1"))
-        #expect(harness.controller.needsCloseConfirmation(terminal: "t2"))
-        #expect(!harness.controller.needsCloseConfirmation(terminal: "t3"))
-        #expect(!harness.controller.needsCloseConfirmation(terminal: "t4"))
+        try await harness.start(snapshot: [shell("zsh")])
+        #expect(harness.controller.store.terminals["t1"]?.isQuiet == true)
+        await harness.send(.restarted(terminal: "t1"))
+        #expect(harness.controller.store.terminals["t1"]?.isQuiet == false)
+        await harness.send(.foreground(terminal: "t1", pid: 12, name: "zsh", cwd: "/tmp"))
+        #expect(harness.controller.store.terminals["t1"]?.foregroundPid == 12)
+    }
+
+    @Test func busyListsOnlyBusyTerminals() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .split(target: "t1", axis: .horizontal, newTerminal: "t2"), .split(target: "t2", axis: .horizontal, newTerminal: "t3"))
+        try await harness.start(doc: doc, snapshot: [idle("t1"), busyShell("t2", name: "vim"), idle("t3", parent: "t2"), busyShell("t4", name: "claude", parent: "t1")])
+
+        #expect(harness.controller.busy(.tab(b1)).map(\.address).sorted() == ["t2", "t4"])
+        #expect(harness.controller.busy(.terminal("t3")).isEmpty)
+        #expect(harness.controller.busy(.space(s1)).map(\.address).sorted() == ["t2", "t4"])
+    }
+
+    @Test func busyIncludesPlacedDescendantsEndedWithTheParent() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t3"))
+        var c3 = busyShell("t3", name: "claude", parent: "t1")
+        c3.dieWithParent = true
+        try await harness.start(doc: doc, snapshot: [idle("t1"), c3])
+
+        #expect(harness.controller.busy(.tab(b1)).map(\.address) == ["t3"])
+    }
+
+    @Test func busyNamesAQuietPlacedDescendantEndedWithTheParent() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t3"))
+        var c3 = idle("t3", parent: "t1")
+        c3.dieWithParent = true
+        try await harness.start(doc: doc, snapshot: [idle("t1"), c3])
+
+        #expect(harness.controller.busy(.tab(b1)).map(\.address) == ["t3"])
+    }
+
+    @Test func busyReachesUnplacedDescendantsBelowAPlacedOneEndedWithTheParent() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t3"))
+        var b = idle("t3", parent: "t1")
+        b.dieWithParent = true
+        var running = busyShell("t5", name: "claude", parent: "t3")
+        running.dieWithParent = true
+        var quiet = idle("t6", parent: "t3")
+        quiet.dieWithParent = true
+        var surviving = busyShell("t7", name: "claude", parent: "t3")
+        surviving.dieWithParent = false
+        try await harness.start(doc: doc, snapshot: [idle("t1"), b, running, quiet, surviving])
+
+        #expect(harness.controller.busy(.tab(b1)).map(\.address).sorted() == ["t3", "t5"])
     }
 
     @Test func closeSpaceKillsEveryTerminalAndRemovesIt() async throws {
@@ -324,11 +410,75 @@ struct WorkspaceControllerTests {
         )
         try await harness.start(doc: doc, snapshot: [live("t1"), live("t2"), live("t3"), live("t4")])
 
-        await harness.controller.closeSpace(s2)
+        await harness.controller.close(.space(s2))
         await harness.settle()
         #expect(Set(await harness.api.killed) == ["t2", "t3", "t4"])
         #expect(harness.controller.layout.spaces.map(\.id) == [s1])
         #expect(try await harness.saved?.spaces.map(\.id) == [s1])
+    }
+
+    @Test func closePaneKillsItsChildren() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1"), live("t2", parent: "t1"), live("t3", parent: "t2")])
+
+        await harness.controller.perform(.closePane)
+        #expect(Set(await harness.api.killed) == ["t1", "t2", "t3"])
+    }
+
+    @Test func closeUnplacedChildKillsItsFamily() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1")), snapshot: [live("t1"), live("t2", parent: "t1"), live("t3", parent: "t2")])
+
+        await harness.controller.close(.terminal("t2"))
+        #expect(Set(await harness.api.killed) == ["t2", "t3"])
+    }
+
+    @Test func closeTabKillsPanesAndChildren() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .split(target: "t1", axis: .horizontal, newTerminal: "t2"), .addTab(space: s1, tab: b2, terminal: "t3"))
+        try await harness.start(doc: doc, snapshot: [live("t1"), live("t2"), live("t3"), live("t4", parent: "t2"), live("t5", parent: "t3")])
+
+        await harness.controller.close(.tab(b1))
+        #expect(Set(await harness.api.killed) == ["t1", "t2", "t4"])
+        #expect(harness.controller.layout.spaces.first?.tabs.count == 2)
+    }
+
+    @Test func closeSpaceKillsEveryTabsFamily() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2"), .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3"))
+        try await harness.start(doc: doc, snapshot: [live("t1"), live("t2"), live("t3"), live("t4", parent: "t1"), live("t5", parent: "t4"), live("t6", parent: "t3")])
+
+        await harness.controller.close(.space(s1))
+        await harness.settle()
+        #expect(Set(await harness.api.killed) == ["t1", "t2", "t4", "t5"])
+        #expect(harness.controller.layout.spaces.map(\.id) == [s2])
+    }
+
+    @Test func closeLastTabClosesSpace() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"))
+        try await harness.start(doc: doc, snapshot: [live("t1"), live("t2")])
+
+        await harness.controller.close(.tab(b1))
+        await harness.send(.finished(terminal: "t1"))
+        #expect(harness.controller.layout.spaces.map(\.id) == [s2])
+    }
+
+    @Test func detachMovesChildLabels() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .split(target: "t1", axis: .horizontal, newTerminal: "t2")), snapshot: [live("t1"), live("t2"), live("t3", parent: "t2")])
+
+        await harness.controller.perform(.detachPane)
+        await harness.settle()
+        #expect(await harness.api.labelled["t2"] == ["martty.space": "", "martty.tab": ""])
+        #expect(await harness.api.labelled["t3"] == ["martty.space": "", "martty.tab": ""])
+        #expect(await harness.api.labelled["t1"] == nil)
     }
 
     @Test func detachPaneRemovesItAndClearsLabels() async throws {

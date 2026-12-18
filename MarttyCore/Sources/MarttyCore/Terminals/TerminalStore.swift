@@ -24,8 +24,12 @@ public struct TerminalStore: Sendable {
         case .event(.created(let info)):
             terminals[info.address] = info
             return [.added(info.address)]
-        case .event(.foreground(let address, let cwd)):
-            return update(address) { $0.foregroundCwd = cwd }
+        case .event(.foreground(let address, let pid, let name, let cwd)):
+            return update(address) {
+                $0.foregroundPid = pid
+                $0.foregroundName = name
+                $0.foregroundCwd = cwd
+            }
         case .event(.status(let address, let status)):
             let from = terminals[address]?.status?.state
             // hc's `turn` event follows a status event; mirroring its rule keeps `turn` right in between.
@@ -47,7 +51,12 @@ public struct TerminalStore: Sendable {
         case .event(.lost(let address)):
             return terminals[address] == nil ? [] : [.lost(address)]
         case .event(.restarted(let address)):
-            return terminals[address] == nil ? [] : [.restarted(address)]
+            // TODO: a restarted Terminal counts as busy until the next resync; upgrade path: re-read it with terminal.get after restarted.
+            return update(address) {
+                $0.pid = nil
+                $0.foregroundPid = nil
+                $0.foregroundName = nil
+            }.map { _ in .restarted(address) }
         case .event(.other):
             return []
         }

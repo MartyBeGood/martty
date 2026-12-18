@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// What a close action ends: a Pane or an unplaced Child, a Tab's Panes, or every Pane of a Space (each with its family).
+public enum CloseScope: Equatable, Sendable {
+    case terminal(String)
+    case tab(TabID)
+    case space(SpaceID)
+}
+
 /// The app's state and every workspace action: the layout, the terminals, the Machines, and the hc requests behind each change.
 @MainActor
 @Observable
@@ -189,11 +196,11 @@ public final class WorkspaceController {
         case .splitDown:
             await split(.vertical)
         case .closePane:
-            if let focused { _ = await kill([focused]) }
+            if let focused { await close(.terminal(focused)) }
         case .detachPane:
             if let focused { await detach(focused) }
         case .closeSpace:
-            if let space { await closeSpace(space.id) }
+            if let space { await close(.space(space.id)) }
         case .nextTab, .prevTab:
             guard let space, let index = space.tabs.firstIndex(where: { $0.id == space.focusedTab }) else { return }
             let step = action == .nextTab ? 1 : -1
@@ -281,7 +288,9 @@ public final class WorkspaceController {
     }
 
     private func detach(_ terminal: String) async {
-        guard await setLabels(terminal, ["martty.space": "", "martty.tab": ""]) else { return }
+        for address in family(of: [terminal], layout: layout, store: store).kill {
+            guard await setLabels(address, ["martty.space": "", "martty.tab": ""]) else { return }
+        }
         edit(.remove(terminal: terminal))
     }
 
@@ -301,11 +310,28 @@ public final class WorkspaceController {
         }
     }
 
-    /// Ends every program in the Space and removes it (the UI asks first).
-    public func closeSpace(_ id: SpaceID) async {
-        guard let space = layout.spaces.first(where: { $0.id == id }) else { return }
-        guard await kill(space.tabs.flatMap(\.root.terminals)) else { return }
-        edit(.removeSpace(id))
+    private func roots(of scope: CloseScope) -> [String] {
+        switch scope {
+        case .terminal(let address):
+            [address]
+        case .tab(let id):
+            layout.spaces.flatMap(\.tabs).first { $0.id == id }?.root.terminals ?? []
+        case .space(let id):
+            layout.spaces.first { $0.id == id }?.tabs.flatMap(\.root.terminals) ?? []
+        }
+    }
+
+    /// The Terminals closing `scope` would end that the user should hear about: non-quiet ones in the family, and every placed Terminal hc ends with it.
+    public func busy(_ scope: CloseScope) -> [TerminalInfo] {
+        let family = family(of: roots(of: scope), layout: layout, store: store)
+        let running = (family.kill + family.endsBelow).compactMap { store.terminals[$0] }.filter { $0.state == "live" && !$0.isQuiet }
+        return running + family.alsoEnds.compactMap { store.terminals[$0] }.filter { $0.state == "live" }
+    }
+
+    /// Ends the scope's Terminals and their Children (the UI asks first when something runs). A Tab's Panes close as their finish events arrive; a Space is removed once the kills succeed.
+    public func close(_ scope: CloseScope) async {
+        guard await kill(family(of: roots(of: scope), layout: layout, store: store).kill.reversed()) else { return }
+        if case .space(let id) = scope { edit(.removeSpace(id)) }
     }
 
     /// Shows `terminal`: focuses its Pane, else splits it into its placed ancestor's Tab, else opens it in a new Tab of a Space on its Machine (a new Space if none).
@@ -370,11 +396,6 @@ public final class WorkspaceController {
     public func retryAttach(terminal: String) {
         attachFailed.remove(terminal)
         reattachContinuation.yield(terminal)
-    }
-
-    /// Closing ends a program that is busy or waiting for an answer.
-    public func needsCloseConfirmation(terminal: String) -> Bool {
-        ["working", "blocked"].contains(store.terminals[terminal]?.status?.state)
     }
 
     public func apply(config: AppConfig) {

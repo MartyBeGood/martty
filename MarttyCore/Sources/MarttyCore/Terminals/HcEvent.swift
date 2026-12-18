@@ -1,7 +1,7 @@
 /// A terminal fact change from an `event` notification.
 public enum HcEvent: Sendable, Equatable {
     case created(TerminalInfo)
-    case foreground(terminal: String, cwd: String?)
+    case foreground(terminal: String, pid: Int32?, name: String?, cwd: String?)
     case status(terminal: String, TerminalInfo.Status?)
     case turn(terminal: String, UInt64)
     case title(terminal: String, String?)
@@ -26,8 +26,9 @@ public enum HcEvent: Sendable, Equatable {
         case "created":
             return .created(try data.decode(TerminalInfo.self))
         case "foreground":
-            struct Foreground: Decodable { let cwd: String? }
-            return .foreground(terminal: try address(), cwd: try data.decode(Foreground?.self)?.cwd)
+            struct Foreground: Decodable { let pid: Int32?; let name: String?; let cwd: String? }
+            let foreground = try data.decode(Foreground?.self)
+            return .foreground(terminal: try address(), pid: foreground?.pid, name: foreground?.name, cwd: foreground?.cwd)
         case "status":
             struct Data: Decodable { let status: TerminalInfo.Status? }
             return .status(terminal: try address(), try data.decode(Data.self).status)

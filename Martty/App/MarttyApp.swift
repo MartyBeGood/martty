@@ -37,11 +37,6 @@ final class AppModel {
         case tab(TabID)
     }
 
-    enum Close: Equatable {
-        case pane(String)
-        case space(SpaceID)
-    }
-
     struct Problem: Identifiable {
         let id: String
         let message: String
@@ -56,7 +51,7 @@ final class AppModel {
     var renaming: Rename?
     /// While the command palette is open app shortcuts are off, as while renaming.
     var paletteOpen = false
-    var closing: Close?
+    var closing: CloseScope?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var watcher: ConfigWatcher?
     @ObservationIgnored private var runtime: GhosttyRuntime?
@@ -162,16 +157,21 @@ final class AppModel {
         case .commandPalette:
             paletteOpen.toggle()
         case .closePane:
-            guard let terminal = layout.focusedTab?.focusedTerminal else { return }
-            if controller.needsCloseConfirmation(terminal: terminal) {
-                closing = .pane(terminal)
-            } else {
-                Task { await controller.perform(.closePane) }
-            }
+            if let terminal = layout.focusedTab?.focusedTerminal { requestClose(.terminal(terminal)) }
         case .closeSpace:
-            closing = layout.focusedSpace.map { .space($0) }
+            if let space = layout.focusedSpace { requestClose(.space(space)) }
         default:
             Task { await controller.perform(action) }
+        }
+    }
+
+    /// Closes `scope` at once, or asks first when a Terminal in it runs something.
+    func requestClose(_ scope: CloseScope) {
+        guard let controller else { return }
+        if controller.busy(scope).isEmpty {
+            Task { await controller.close(scope) }
+        } else {
+            closing = scope
         }
     }
 

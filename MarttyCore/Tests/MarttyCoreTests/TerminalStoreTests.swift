@@ -41,12 +41,17 @@ struct TerminalDecodingTests {
         #expect(local.labels == ["hgtest": "1"])
         #expect(local.parent == nil)
         #expect(local.foregroundCwd == "/private/tmp")
+        #expect(local.pid == 46595)
+        #expect(local.foregroundPid == 46595)
+        #expect(local.foregroundName == "bash")
+        #expect(!local.dieWithParent)
 
         let remote = list.terminals[1]
         #expect(remote.machine == "devbox")
         #expect(remote.status == TerminalInfo.Status(app: "claude", state: "working", msg: "editing", title: "fix bug", kind: nil))
         #expect(remote.title == "fix bug")
         #expect(remote.foregroundCwd == nil)
+        #expect(remote.foregroundPid == nil)
 
         #expect(list.machines == [Machine(name: "devbox", state: "connected"), Machine(name: "test", state: "unreachable")])
     }
@@ -67,7 +72,7 @@ struct TerminalDecodingTests {
         #expect(created.state == "live")
         #expect(created.labels == ["hgtest": "1"])
 
-        #expect(try fixtureEvent("event.foreground") == .foreground(terminal: "t1", cwd: "/usr"))
+        #expect(try fixtureEvent("event.foreground") == .foreground(terminal: "t1", pid: 45895, name: "bash", cwd: "/usr"))
         #expect(try fixtureEvent("event.status") == .status(terminal: "t1", TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)))
         #expect(try fixtureEvent("event.turn") == .turn(terminal: "t1", 1))
         #expect(try fixtureEvent("event.title") == .title(terminal: "t1", "hg-title"))
@@ -81,7 +86,7 @@ struct TerminalDecodingTests {
     @Test func nullsClear() throws {
         #expect(try HcEvent.decode(type: "status", terminal: "t1", data: .object(["status": .null])) == .status(terminal: "t1", nil))
         #expect(try HcEvent.decode(type: "title", terminal: "t1", data: .object(["title": .null])) == .title(terminal: "t1", nil))
-        #expect(try HcEvent.decode(type: "foreground", terminal: "t1", data: .null) == .foreground(terminal: "t1", cwd: nil))
+        #expect(try HcEvent.decode(type: "foreground", terminal: "t1", data: .null) == .foreground(terminal: "t1", pid: nil, name: nil, cwd: nil))
     }
 
     @Test func unknownTypeBecomesOther() throws {
@@ -155,6 +160,8 @@ struct TerminalStoreTests {
         var store = store(terminal("t1"))
         #expect(store.apply(.event(try fixtureEvent("event.foreground"))) == [.updated("t1")])
         #expect(store.terminals["t1"]?.foregroundCwd == "/usr")
+        #expect(store.terminals["t1"]?.foregroundPid == 45895)
+        #expect(store.terminals["t1"]?.foregroundName == "bash")
     }
 
     @Test func titleNullClears() throws {
@@ -188,6 +195,18 @@ struct TerminalStoreTests {
         #expect(store.apply(.event(try fixtureEvent("event.lost"))) == [.lost("t1")])
         #expect(store.apply(.event(try fixtureEvent("event.restarted"))) == [.restarted("t1")])
         #expect(store.terminals["t1"] == terminal("t1"))
+    }
+
+    @Test func restartedClearsPidsAndName() throws {
+        var info = terminal("t1")
+        info.pid = 10
+        info.foregroundPid = 10
+        info.foregroundName = "bash"
+        var store = store(info)
+        _ = store.apply(.event(try fixtureEvent("event.restarted")))
+        #expect(store.terminals["t1"]?.pid == nil)
+        #expect(store.terminals["t1"]?.foregroundPid == nil)
+        #expect(store.terminals["t1"]?.foregroundName == nil)
     }
 
     @Test func snapshotReplacesEverything() {

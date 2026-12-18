@@ -61,6 +61,38 @@ public func isChild(_ address: String, layout: Layout, store: TerminalStore) -> 
     return info.state == "live" && info.parent != nil && !layout.allTerminals.contains(address)
 }
 
+/// What closing `roots` ends. `kill` is the roots plus their live unplaced descendants at any depth. `alsoEnds` is the live placed descendants outside the roots that hc ends with them, reached through `dieWithParent` links only; ones with `dieWithParent == false` survive and are in none of the lists. `endsBelow` is the live unplaced Terminals below those that hc ends with them, which close does not kill itself.
+public func family(of roots: [String], layout: Layout, store: TerminalStore) -> (kill: [String], alsoEnds: [String], endsBelow: [String]) {
+    let placed = layout.allTerminals
+    let ordered = store.terminals.values.sorted { ($0.address.count, $0.address) < ($1.address.count, $1.address) }
+    var children: [String: [TerminalInfo]] = [:]
+    for info in ordered where info.state == "live" {
+        if let parent = info.parent { children[parent, default: []].append(info) }
+    }
+    var kill: [String] = []
+    var alsoEnds: [String] = []
+    var endsBelow: [String] = []
+    var visited = Set(roots)
+    // Below a placed terminal that only hc ends, just `dieWithParent` links lead to more that end.
+    func descend(_ address: String, killing: Bool) {
+        for child in children[address] ?? [] where visited.insert(child.address).inserted {
+            let isPlaced = placed.contains(child.address)
+            if killing && !isPlaced {
+                kill.append(child.address)
+                descend(child.address, killing: true)
+            } else if child.dieWithParent {
+                if isPlaced { alsoEnds.append(child.address) } else { endsBelow.append(child.address) }
+                descend(child.address, killing: false)
+            }
+        }
+    }
+    for root in roots {
+        kill.append(root)
+        descend(root, killing: true)
+    }
+    return (kill, alsoEnds, endsBelow)
+}
+
 /// The status the sidebar shows for a Terminal. A seen done reads as idle, and so does a Child's; a Child's error reads as blocked.
 public func shownStatus(_ info: TerminalInfo, isChild: Bool) -> AgentStatus? {
     let status = AgentStatus(info.status?.state)

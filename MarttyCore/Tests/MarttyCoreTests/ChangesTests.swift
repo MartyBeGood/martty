@@ -306,7 +306,7 @@ struct ChangesTargetTests {
         #expect(controller.changesTrigger != before)
         let afterStatus = controller.changesTrigger
 
-        await harness.send(.foreground(terminal: "t1", cwd: "/src/sub"))
+        await harness.send(.foreground(terminal: "t1", pid: 1, name: "zsh", cwd: "/src/sub"))
         #expect(controller.changesTrigger != afterStatus)
         #expect(controller.changesTrigger.target?.directory == "/src/sub")
     }

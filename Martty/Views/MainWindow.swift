@@ -123,11 +123,7 @@ private struct WorkspaceView: View {
         }
         .confirmationDialog(closeTitle, isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }), titleVisibility: .visible) {
             Button(closeButton, role: .destructive) {
-                switch model.closing {
-                case .pane: Task { await controller.perform(.closePane) }
-                case .space(let id): Task { await controller.closeSpace(id) }
-                case nil: break
-                }
+                if let scope = model.closing { Task { await controller.close(scope) } }
                 model.closing = nil
             }
         } message: {
@@ -143,9 +139,12 @@ private struct WorkspaceView: View {
 
     private var closeTitle: String {
         switch model.closing {
-        case .pane(let terminal):
+        case .terminal(let terminal):
             let title = controller.store.terminals[terminal]?.title ?? ""
             return "Close \(title.isEmpty ? terminal : title)?"
+        case .tab(let id):
+            let name = controller.sidebarSections.flatMap(\.rows).first { $0.kind == .tab(id) }?.title ?? ""
+            return "Close Tab \(name)?"
         case .space(let id):
             let name = controller.sidebarSections.first { $0.space == id }?.title ?? ""
             return "Close Space \(name)?"
@@ -154,19 +153,21 @@ private struct WorkspaceView: View {
         }
     }
 
+    /// Names what runs: "<foreground name or argv[0]> in <address>" per busy Terminal.
     private var closeMessage: String {
-        switch model.closing {
-        case .pane(let terminal):
-            "It is \(controller.store.terminals[terminal]?.status?.state ?? "running"); closing ends its program."
-        case .space:
-            "This ends every program in it."
-        case nil:
-            ""
+        guard let scope = model.closing else { return "" }
+        let running = controller.busy(scope).map { info in
+            "\(info.foregroundName ?? info.argv.first ?? "a program") in \(info.address)"
         }
+        return running.isEmpty ? "Everything in it will end." : "\(running.joined(separator: ", ")) will end."
     }
 
     private var closeButton: String {
-        if case .space = model.closing { "Close Space" } else { "Close Pane" }
+        switch model.closing {
+        case .space: "Close Space"
+        case .tab: "Close Tab"
+        default: "Close Pane"
+        }
     }
 }
 

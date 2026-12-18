@@ -24,6 +24,22 @@ public struct TerminalInfo: Sendable, Equatable {
     public var foregroundCwd: String?
     /// Goes up each time the status leaves `working`; absent = 0.
     public var turn: UInt64 = 0
+    /// The terminal's own process; nil until it has one (and after a restart, until a `foreground` event).
+    public var pid: Int32?
+    /// The foreground process group's leader and name.
+    public var foregroundPid: Int32?
+    public var foregroundName: String?
+    /// hc ends this terminal when its parent ends; absent = false.
+    public var dieWithParent = false
+
+    /// Whether the terminal sits at an idle shell prompt: its shell is the foreground process and no status says it is busy.
+    public var isQuiet: Bool {
+        guard let pid, let foregroundPid, pid == foregroundPid else { return false }
+        let name = foregroundName ?? argv.first.map { String($0.split(separator: "/").last ?? "") }
+        return name.map(Self.shells.contains) == true && !["working", "blocked"].contains(status?.state)
+    }
+
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "nu"]
 
     /// Whether this is a done whose turn the user has already seen (`martty.seen` names that turn).
     public var isSeen: Bool {
@@ -38,10 +54,11 @@ public struct TerminalInfo: Sendable, Equatable {
 
 extension TerminalInfo: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case address, argv, cwd, state, status, title, labels, parent, foreground, turn
+        case address, argv, cwd, state, status, title, labels, parent, foreground, turn, pid
+        case dieWithParent = "die_with_parent"
     }
 
-    private struct Foreground: Decodable { let cwd: String? }
+    private struct Foreground: Decodable { let pid: Int32?; let name: String?; let cwd: String? }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,8 +70,13 @@ extension TerminalInfo: Decodable {
         title = try container.decodeIfPresent(String.self, forKey: .title)
         labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         parent = try container.decodeIfPresent(String.self, forKey: .parent)
-        foregroundCwd = try container.decodeIfPresent(Foreground.self, forKey: .foreground)?.cwd
+        let foreground = try container.decodeIfPresent(Foreground.self, forKey: .foreground)
+        foregroundCwd = foreground?.cwd
+        foregroundPid = foreground?.pid
+        foregroundName = foreground?.name
         turn = try container.decodeIfPresent(UInt64.self, forKey: .turn) ?? 0
+        pid = try container.decodeIfPresent(Int32.self, forKey: .pid)
+        dieWithParent = try container.decodeIfPresent(Bool.self, forKey: .dieWithParent) ?? false
     }
 }
 
