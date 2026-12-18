@@ -27,6 +27,8 @@ private struct WorkspaceView: View {
     let controller: WorkspaceController
     let cache: SurfaceCache
     @State private var sidebarWidth: Double
+    /// The sidebar's width when a divider drag began.
+    @State private var sidebarDragStart: Double?
     @SceneStorage("changesWidth") private var changesWidth = 360.0
     /// The panel's width when a divider drag began.
     @State private var changesDragStart: Double?
@@ -50,14 +52,16 @@ private struct WorkspaceView: View {
                 Divider()
                     .frame(width: 1)
                     .overlay {
-                        Color.clear
-                            .frame(width: 6)
-                            .contentShape(Rectangle())
-                            .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
-                            .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
-                                sidebarWidth = min(max(value.location.x, 160), 480)
-                            })
+                        ResizeHandle(axis: .horizontal) { moved in
+                            let start = sidebarDragStart ?? sidebarWidth
+                            sidebarDragStart = start
+                            sidebarWidth = min(max(start + moved, 160), 480)
+                        } onEnd: {
+                            sidebarDragStart = nil
+                        }
+                        .frame(width: 12)
                     }
+                    .zIndex(1)
             }
             VStack(spacing: 0) {
                 // The titlebar strip shows the material behind the window.
@@ -68,7 +72,10 @@ private struct WorkspaceView: View {
                         Divider()
                     }
                     HStack(spacing: 0) {
-                        if let tab = controller.layout.focusedTab {
+                        if let child = controller.viewedChild {
+                            ViewedChildView(child: child, model: model, controller: controller, cache: cache)
+                                .id(child)
+                        } else if let tab = controller.layout.focusedTab {
                             SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
                         } else {
                             ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
@@ -77,16 +84,16 @@ private struct WorkspaceView: View {
                             Divider()
                                 .frame(width: 1)
                                 .overlay {
-                                    Color.clear
-                                        .frame(width: 6)
-                                        .contentShape(Rectangle())
-                                        .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
-                                        .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
-                                            let start = changesDragStart ?? changesWidth
-                                            changesDragStart = start
-                                            changesWidth = min(max(start - value.translation.width, 200), 700)
-                                        }.onEnded { _ in changesDragStart = nil })
+                                    ResizeHandle(axis: .horizontal) { moved in
+                                        let start = changesDragStart ?? changesWidth
+                                        changesDragStart = start
+                                        changesWidth = min(max(start - moved, 200), 700)
+                                    } onEnd: {
+                                        changesDragStart = nil
+                                    }
+                                    .frame(width: 12)
                                 }
+                                .zIndex(1)
                             ChangesPanel(controller: controller)
                                 .frame(width: changesWidth)
                         }
@@ -114,11 +121,11 @@ private struct WorkspaceView: View {
         .onChange(of: model.config.sidebarWidth) { _, width in sidebarWidth = width }
         .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
             // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
-            guard !editing, let terminal = controller.layout.focusedTab?.focusedTerminal else { return }
+            guard !editing, let terminal = controller.visibleTerminal else { return }
             let surface = cache.surface(for: terminal)
             surface.window?.makeFirstResponder(surface)
         }
-        .onChange(of: focusedSpace.map { Set($0.tabs.flatMap(\.root.terminals)) } ?? [], initial: true) { _, shown in
+        .onChange(of: shownTerminals, initial: true) { _, shown in
             cache.retain(only: shown)
         }
         .confirmationDialog(closeTitle, isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }), titleVisibility: .visible) {
@@ -129,6 +136,13 @@ private struct WorkspaceView: View {
         } message: {
             Text(closeMessage)
         }
+    }
+
+    /// The Terminals whose surfaces stay: the focused Space's Panes and the viewed Child.
+    private var shownTerminals: Set<String> {
+        var shown = Set(focusedSpace?.tabs.flatMap(\.root.terminals) ?? [])
+        if let child = controller.viewedChild { shown.insert(child) }
+        return shown
     }
 
     private var title: String {
@@ -166,7 +180,8 @@ private struct WorkspaceView: View {
         switch model.closing {
         case .space: "Close Space"
         case .tab: "Close Tab"
-        default: "Close Pane"
+        case .terminal(let terminal): controller.layout.locate(terminal: terminal) == nil ? "Close" : "Close Pane"
+        case nil: ""
         }
     }
 }

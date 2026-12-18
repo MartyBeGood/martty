@@ -35,6 +35,13 @@ public enum Naming {
         return trimmed.isEmpty ? title : String(trimmed)
     }
 
+    /// A Terminal's own name for a row or title strip: its status title, else its title, else its command, else its address.
+    public static func terminalRowTitle(_ info: TerminalInfo) -> String {
+        if let title = info.status?.title, !title.isEmpty { return terminalTitle(title) }
+        if let title = info.title, !title.isEmpty { return terminalTitle(title) }
+        return info.argv.isEmpty ? info.address : info.argv.joined(separator: " ")
+    }
+
     private static func lastComponent(_ path: String) -> String {
         let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         return trimmed.split(separator: "/").last.map(String.init) ?? trimmed

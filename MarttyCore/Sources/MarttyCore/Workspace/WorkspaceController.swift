@@ -27,8 +27,10 @@ public final class WorkspaceController {
     public var appActive = false {
         didSet { if appActive && !oldValue { markVisibleSeen() } }
     }
-    /// The Terminal the user is looking at: the focused Tab's focused Pane.
-    public var visibleTerminal: String? { layout.focusedTab?.focusedTerminal }
+    /// The Child shown in place of the focused Tab: the focused Space's viewed Child while it is live and nested in that Space.
+    public var viewedChild: String? { MarttyCore.viewedChild(layout: layout, store: store) }
+    /// The Terminal the user is looking at: the viewed Child, else the focused Tab's focused Pane.
+    public var visibleTerminal: String? { viewedChild ?? layout.focusedTab?.focusedTerminal }
     /// Terminals whose Pane should attach again.
     public let reattachRequests: AsyncStream<String>
 
@@ -41,18 +43,19 @@ public final class WorkspaceController {
         MarttyCore.sidebarGroups(layout: layout, store: store, sections: sidebarSections)
     }
 
-    /// The focused Pane's directory (foreground, else starting) on its Terminal's Machine; nil without a focused Pane or a directory.
+    /// The visible Terminal's directory (foreground, else starting) on its Machine; nil without one or without a directory.
     public var changesTarget: ChangesTarget? {
-        guard let terminal = layout.focusedTab?.focusedTerminal, let info = store.terminals[terminal],
+        guard let terminal = visibleTerminal, let info = store.terminals[terminal],
               let directory = info.foregroundCwd ?? info.cwd
         else { return nil }
         let connected = info.machine.map { name in machines.contains { $0.name == name && $0.state == "connected" } } ?? true
         return ChangesTarget(machine: info.machine, directory: directory, connected: connected)
     }
 
-    /// Changes when the changes panel should refresh: a new target, or a status change in the focused Tab.
+    /// Changes when the changes panel should refresh: a new target, or a status change in the viewed Child, else in the focused Tab.
     public var changesTrigger: ChangesTrigger {
-        ChangesTrigger(target: changesTarget, statuses: layout.focusedTab?.root.terminals.map { store.terminals[$0]?.status?.state } ?? [])
+        let shown = viewedChild.map { [$0] } ?? layout.focusedTab?.root.terminals ?? []
+        return ChangesTrigger(target: changesTarget, statuses: shown.map { store.terminals[$0]?.status?.state })
     }
 
     @ObservationIgnored private let reattachContinuation: AsyncStream<String>.Continuation
@@ -128,6 +131,7 @@ public final class WorkspaceController {
                 attemptedSeen[terminal] = nil
                 reattached.remove(terminal)
                 edit(.remove(terminal: terminal))
+                edit(.endView(terminal))
             case .statusChanged(let terminal, let from, _):
                 if let info = store.terminals[terminal] { onStatusChange?(info, from) }
             case .restarted(let terminal):
@@ -186,19 +190,19 @@ public final class WorkspaceController {
     public func perform(_ action: Action) async {
         let space = layout.spaces.first { $0.id == layout.focusedSpace }
         let focused = layout.focusedTab?.focusedTerminal
+        let viewed = viewedChild
         switch action {
         case .newSpace:
             await newSpace(on: space?.machine)
         case .newTab:
             if let space { await newTab(in: space.id) } else { await newSpace(on: nil) }
-        case .splitRight:
-            await split(.horizontal)
-        case .splitDown:
-            await split(.vertical)
+        case .splitRight, .splitDown:
+            guard viewed == nil else { return }
+            await split(action == .splitRight ? .horizontal : .vertical)
         case .closePane:
-            if let focused { await close(.terminal(focused)) }
+            if let terminal = viewed ?? focused { await close(.terminal(terminal)) }
         case .detachPane:
-            if let focused { await detach(focused) }
+            if viewed == nil, let focused { await detach(focused) }
         case .closeSpace:
             if let space { await close(.space(space.id)) }
         case .nextTab, .prevTab:
@@ -216,7 +220,11 @@ public final class WorkspaceController {
             case .focusUp: .up
             default: .down
             }
-            if let focused, let neighbor = layout.neighbor(of: focused, direction) { focus(terminal: neighbor) }
+            if let viewed {
+                if let tab = placedAncestorTab(of: viewed, layout: layout, store: store) { focus(tab: tab) }
+            } else if let focused, let neighbor = layout.neighbor(of: focused, direction) {
+                focus(terminal: neighbor)
+            }
         case .pinTab:
             if let tab = layout.focusedTab { edit(.setPinned(tab: tab.id, pinned: !tab.pinned)) }
         case .renameTab, .renameSpace, .commandPalette, .toggleSidebar, .toggleChanges:
@@ -334,19 +342,15 @@ public final class WorkspaceController {
         if case .space(let id) = scope { edit(.removeSpace(id)) }
     }
 
-    /// Shows `terminal`: focuses its Pane, else splits it into its placed ancestor's Tab, else opens it in a new Tab of a Space on its Machine (a new Space if none).
+    /// Shows `terminal`: focuses its Pane, else views it in place of its placed ancestor's Tab, else opens it in a new Tab of a Space on its Machine (a new Space if none).
     public func open(terminal: String) async {
         if layout.locate(terminal: terminal) != nil {
             focus(terminal: terminal)
             return
         }
         let machine = terminal.firstIndex(of: "/").map { String(terminal[..<$0]) }
-        if let tabID = placedAncestorTab(of: terminal, layout: layout, store: store),
-           let space = layout.spaces.first(where: { $0.tabs.contains { $0.id == tabID } }),
-           let tab = space.tabs.first(where: { $0.id == tabID }) {
-            guard await setLabels(terminal, labels(space.id, tabID)) else { return }
-            edit(.split(target: tab.focusedTerminal, axis: .horizontal, newTerminal: terminal))
-            edit(.focusTerminal(terminal))
+        if placedAncestorTab(of: terminal, layout: layout, store: store) != nil {
+            view(child: terminal)
         } else if let space = layout.spaces.first(where: { $0.machine == machine }) {
             let tab = TabID.random()
             guard await setLabels(terminal, labels(space.id, tab)) else { return }
@@ -356,6 +360,25 @@ public final class WorkspaceController {
             let tab = TabID.random()
             guard await setLabels(terminal, labels(space, tab)) else { return }
             edit(.addSpace(id: space, machine: machine, tab: tab, terminal: terminal))
+        }
+    }
+
+    /// Shows a Child in place of its placed ancestor's Tab; the layout's tree and the Child's labels stay as they are.
+    public func view(child: String) {
+        guard isChild(child, layout: layout, store: store), let tab = placedAncestorTab(of: child, layout: layout, store: store) else { return }
+        edit(.viewChild(terminal: child, tab: tab))
+    }
+
+    /// Makes a Child a Pane in a new Tab right after its placed ancestor's Tab. Once saved there, it and its unplaced descendants are labelled for that Tab, best effort: the first failure reports and stops.
+    public func keepAsTab(child: String) async {
+        guard isChild(child, layout: layout, store: store), let parentTab = placedAncestorTab(of: child, layout: layout, store: store) else { return }
+        let tab = TabID.random()
+        edit(.placeChildAsTab(terminal: child, after: parentTab, tab: tab))
+        // A conflict replay may drop the placement; label only what the saved layout placed.
+        await waitUntilSaved()
+        guard let (space, placed) = layout.locate(terminal: child), placed == tab else { return }
+        for address in family(of: [child], layout: layout, store: store).kill {
+            guard await setLabels(address, labels(space, tab)) else { return }
         }
     }
 

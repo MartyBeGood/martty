@@ -157,7 +157,7 @@ final class AppModel {
         case .commandPalette:
             paletteOpen.toggle()
         case .closePane:
-            if let terminal = layout.focusedTab?.focusedTerminal { requestClose(.terminal(terminal)) }
+            if let terminal = controller.visibleTerminal { requestClose(.terminal(terminal)) }
         case .closeSpace:
             if let space = layout.focusedSpace { requestClose(.space(space)) }
         default:

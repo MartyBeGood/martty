@@ -270,7 +270,9 @@ struct SidebarView: View {
         .onTapGesture {
             switch row.kind {
             case .tab(let tab): controller.focus(tab: tab)
-            case .child(let terminal, _), .unsorted(let terminal), .agent(let terminal): Task { await controller.open(terminal: terminal) }
+            case .child(let terminal, _): controller.view(child: terminal)
+            case .agent(let terminal) where row.childTab != nil: controller.view(child: terminal)
+            case .unsorted(let terminal), .agent(let terminal): Task { await controller.open(terminal: terminal) }
             }
         }
     }

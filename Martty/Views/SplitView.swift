@@ -8,6 +8,8 @@ struct SplitView: View {
     let tab: MarttyCore.Tab
     let controller: WorkspaceController
     let cache: SurfaceCache
+    /// The ratio when a divider drag began.
+    @State private var dragStartRatio: Double?
 
     var body: some View {
         switch node {
@@ -25,36 +27,33 @@ struct SplitView: View {
                 layout {
                     child(first, .first)
                         .frame(width: axis == .horizontal ? firstSize : nil, height: axis == .vertical ? firstSize : nil)
-                    divider(axis, total: total)
+                    divider(axis, ratio: ratio, total: total)
                     child(second, .second)
                 }
             }
-            .coordinateSpace(.named(spaceName))
         }
     }
-
-    private var spaceName: String { "split-" + path.map(\.rawValue).joined(separator: "-") }
 
     private func child(_ node: SplitNode, _ step: SplitStep) -> AnyView {
         AnyView(SplitView(node: node, path: path + [step], tab: tab, controller: controller, cache: cache))
     }
 
-    private func divider(_ axis: MarttyCore.Axis, total: Double) -> some View {
+    private func divider(_ axis: MarttyCore.Axis, ratio: Double, total: Double) -> some View {
         Rectangle()
             .fill(.separator)
             .frame(width: axis == .horizontal ? 1 : nil, height: axis == .vertical ? 1 : nil)
             .overlay {
-                Color.clear
-                    .frame(width: axis == .horizontal ? 6 : nil, height: axis == .vertical ? 6 : nil)
-                    .contentShape(Rectangle())
-                    .onHover { inside in
-                        inside ? (axis == .horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() : NSCursor.pop()
-                    }
-                    .gesture(DragGesture(coordinateSpace: .named(spaceName)).onChanged { value in
-                        guard total > 0 else { return }
-                        let position = axis == .horizontal ? value.location.x : value.location.y
-                        controller.setRatio(tab: tab.id, path: path, ratio: position / total)
-                    })
+                ResizeHandle(axis: axis) { moved in
+                    guard total > 1 else { return }
+                    let start = dragStartRatio ?? ratio
+                    dragStartRatio = start
+                    controller.setRatio(tab: tab.id, path: path, ratio: start + moved / (total - 1))
+                } onEnd: {
+                    dragStartRatio = nil
+                }
+                .frame(width: axis == .horizontal ? 12 : nil, height: axis == .vertical ? 12 : nil)
             }
+            // Drawn above both sides, so the whole grab area takes the drag.
+            .zIndex(1)
     }
 }

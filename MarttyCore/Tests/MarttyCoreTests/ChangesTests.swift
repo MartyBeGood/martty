@@ -310,4 +310,28 @@ struct ChangesTargetTests {
         #expect(controller.changesTrigger != afterStatus)
         #expect(controller.changesTrigger.target?.directory == "/src/sub")
     }
+
+    @Test func viewingAChildTargetsAndTriggersOnTheChild() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: "devbox", tab: b2, terminal: "devbox/t3"),
+            .focusTerminal("t1")
+        )
+        try await harness.start(
+            doc: doc, machines: [Machine(name: "devbox", state: "connected")],
+            snapshot: [live("t1", cwd: "/src"), live("devbox/t3", cwd: "/home/me"), live("devbox/c4", cwd: "/start", foreground: "/home/me/app", parent: "devbox/t3")]
+        )
+        let controller = harness.controller
+        controller.view(child: "devbox/c4")
+        #expect(controller.changesTarget == ChangesTarget(machine: "devbox", directory: "/home/me/app", connected: true))
+
+        // The Child's status changes the trigger; its parent Pane's no longer does.
+        let before = controller.changesTrigger
+        await harness.send(.status(terminal: "devbox/t3", TerminalInfo.Status(app: "claude", state: "done", msg: nil, title: nil, kind: nil)))
+        #expect(controller.changesTrigger == before)
+        await harness.send(.status(terminal: "devbox/c4", TerminalInfo.Status(app: "claude", state: "done", msg: nil, title: nil, kind: nil)))
+        #expect(controller.changesTrigger != before)
+    }
 }

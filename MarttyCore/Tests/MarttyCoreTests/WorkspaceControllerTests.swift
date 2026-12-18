@@ -555,20 +555,226 @@ struct WorkspaceControllerTests {
         #expect(await harness.api.labelled.isEmpty)
     }
 
-    @Test func openingAChildSplitsItsAncestorsTab() async throws {
+    // MARK: Viewing a Child
+
+    /// Space s1 with Tabs b1 (t1) and b2 (t2), Space s2 with b3 (t3), focus on t3.
+    private let viewDoc = layout(
+        .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+        .addTab(space: s1, tab: b2, terminal: "t2"),
+        .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3")
+    )
+
+    /// t1's Child c4 and grandchild c5.
+    private let viewSnapshot = [live("t1"), live("t2"), live("t3"), live("c4", parent: "t1"), live("c5", parent: "c4")]
+
+    @Test func openingChildViewsIt() async throws {
         let harness = Harness()
         defer { harness.stop() }
-        try await harness.start(
-            doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2")),
-            snapshot: [live("t1"), live("t2"), live("t3", parent: "t1"), live("t4", parent: "t3")]
-        )
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
 
-        await harness.controller.open(terminal: "t4")
+        await harness.controller.open(terminal: "c5")
         await harness.settle()
+        #expect(harness.controller.viewedChild == "c5")
+        #expect(harness.controller.visibleTerminal == "c5")
+        #expect(harness.controller.layout.focusedSpace == s1)
         #expect(harness.controller.layout.focusedTab?.id == b1)
-        #expect(harness.controller.layout.focusedTab?.root == .split(axis: .horizontal, ratio: 0.5, first: .pane(terminal: "t1"), second: .pane(terminal: "t4")))
-        #expect(harness.controller.layout.focusedTab?.focusedTerminal == "t4")
-        #expect(await harness.api.labelled["t4"] == ["martty.space": s1.raw, "martty.tab": b1.raw])
+        #expect(harness.controller.layout.allTerminals == ["t1", "t2", "t3"])
+        #expect(await harness.api.labelled.isEmpty)
+        #expect(try await harness.saved?.spaces[0].viewedChild == "c5")
+        #expect(harness.controller.sidebarSections[0].rows.filter(\.isFocused).map(\.kind) == [.child(terminal: "c5", parentTab: b1)])
+    }
+
+    @Test func childFinishingEndsView() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+
+        harness.controller.view(child: "c4")
+        // It finishes while its Space is in the background.
+        harness.controller.focus(space: s2)
+        await harness.send(.finished(terminal: "c4"))
+        #expect(harness.controller.layout.spaces[0].viewedChild == nil)
+        harness.controller.focus(space: s1)
+        #expect(harness.controller.viewedChild == nil)
+        #expect(harness.controller.visibleTerminal == "t1")
+
+        harness.controller.view(child: "c5")
+        #expect(harness.controller.viewedChild == "c5")
+        await harness.send(.removed(terminal: "c5"))
+        #expect(harness.controller.layout.spaces[0].viewedChild == nil)
+        #expect(try await harness.saved?.spaces[0].viewedChild == nil)
+    }
+
+    @Test func viewingDoneChildMarksSeen() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        var child = live("c4", parent: "t1", status: "done")
+        child.turn = 3
+        try await harness.start(doc: viewDoc, snapshot: [live("t1"), live("t2"), live("t3"), child])
+
+        harness.controller.view(child: "c4")
+        await harness.settle()
+        #expect(await seenCalls(harness) == [["c4", "martty.seen=3"]])
+    }
+
+    @Test func keepAsTabMakesTabAfterParent() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+
+        harness.controller.view(child: "c4")
+        await harness.controller.keepAsTab(child: "c4")
+        await harness.settle()
+        let space = harness.controller.layout.spaces[0]
+        try #require(space.tabs.count == 3)
+        #expect(space.tabs[0].id == b1)
+        let kept = space.tabs[1]
+        #expect(kept.root == .pane(terminal: "c4"))
+        #expect(space.tabs[2].id == b2)
+        #expect(space.viewedChild == nil)
+        #expect(harness.controller.layout.focusedTab?.id == kept.id)
+        #expect(harness.controller.viewedChild == nil)
+        #expect(await harness.api.labelled["c4"] == ["martty.space": s1.raw, "martty.tab": kept.id.raw])
+        #expect(await harness.api.labelled["c5"] == ["martty.space": s1.raw, "martty.tab": kept.id.raw])
+        #expect(try await harness.saved == harness.controller.layout)
+    }
+
+    @Test func keepAsTabFollowsTheParentAfterAReorderReplay() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+        harness.controller.view(child: "c4")
+        await harness.settle()
+
+        // Another client moves b1 after b2 before this keep is saved.
+        var theirs = try #require(try await harness.saved)
+        theirs.apply(.moveTab(b1, to: 1))
+        try await harness.api.writeBehindTheBack(theirs)
+        await harness.controller.keepAsTab(child: "c4")
+        await harness.settle()
+
+        let saved = try #require(try await harness.saved)
+        try #require(saved.spaces[0].tabs.count == 3)
+        #expect(Array(saved.spaces[0].tabs.map(\.id).prefix(2)) == [b2, b1])
+        #expect(saved.spaces[0].tabs[2].root == .pane(terminal: "c4"))
+        #expect(harness.controller.layout == saved)
+    }
+
+    @Test func keepAsTabAfterParentGoneIsNoOp() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        // c6's parent t6 isn't placed: there is no Tab to keep it after.
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot + [live("t6"), live("c6", parent: "t6")])
+        let before = harness.controller.layout
+        await harness.controller.keepAsTab(child: "c6")
+        await harness.settle()
+        #expect(harness.controller.layout == before)
+        #expect(await harness.api.labelled.isEmpty)
+
+        // Another client closed b1 before this keep is saved: replayed, it does nothing, and nothing is labelled.
+        var theirs = try #require(try await harness.saved)
+        theirs.apply(.remove(terminal: "t1"))
+        try await harness.api.writeBehindTheBack(theirs)
+        await harness.controller.keepAsTab(child: "c4")
+        await harness.settle()
+        #expect(try await harness.saved?.allTerminals == ["t2", "t3"])
+        #expect(harness.controller.layout.allTerminals == ["t2", "t3"])
+        #expect(await harness.api.labelled.isEmpty)
+    }
+
+    @Test func keepAsTabPlacesEvenWhenLabellingFails() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+        await harness.api.set(labelError: HcError(code: -32000, kind: "not_found", message: "gone"))
+
+        await harness.controller.keepAsTab(child: "c4")
+        await harness.settle()
+        #expect(harness.controller.layout.spaces[0].tabs.count == 3)
+        #expect(harness.controller.layout.focusedTab?.root == .pane(terminal: "c4"))
+        #expect(harness.controller.problem != nil)
+        // The first failure reports and stops, so no later success clears the problem.
+        #expect(await harness.api.labelCalls.map(\.0) == ["c4"])
+    }
+
+    @Test func closePaneWhileViewingClosesChild() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+
+        harness.controller.view(child: "c4")
+        await harness.controller.perform(.closePane)
+        #expect(Set(await harness.api.killed) == ["c4", "c5"])
+    }
+
+    @Test func focusDirectionWhileViewingReturnsToTab() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        var doc = viewDoc
+        doc.apply(.split(target: "t1", axis: .horizontal, newTerminal: "t7"))
+        doc.apply(.focusTerminal("t1"))
+        try await harness.start(doc: doc, snapshot: viewSnapshot + [live("t7")])
+
+        harness.controller.view(child: "c4")
+        await harness.controller.perform(.focusRight)
+        #expect(harness.controller.viewedChild == nil)
+        #expect(harness.controller.layout.spaces[0].viewedChild == nil)
+        #expect(harness.controller.layout.focusedTab?.id == b1)
+        #expect(harness.controller.visibleTerminal == "t1")
+    }
+
+    @Test func splitAndDetachWhileViewingDoNothing() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: viewDoc, snapshot: viewSnapshot)
+
+        harness.controller.view(child: "c4")
+        let before = harness.controller.layout
+        for action in [Action.splitRight, .splitDown, .detachPane] {
+            await harness.controller.perform(action)
+        }
+        await harness.settle()
+        #expect(harness.controller.layout == before)
+        #expect(harness.controller.viewedChild == "c4")
+        #expect(await harness.api.runs.isEmpty)
+        #expect(await harness.api.labelled.isEmpty)
+    }
+
+    @Test func viewedChildIgnoredWhenGoneOrMoved() async throws {
+        // c9 isn't a live Terminal; c4's placed ancestor t3 lives in another Space.
+        for (child, parent) in [("c9", "t1"), ("c4", "t3")] {
+            let harness = Harness()
+            defer { harness.stop() }
+            var doc = viewDoc
+            doc.apply(.viewChild(terminal: child, tab: b1))
+            try await harness.start(doc: doc, snapshot: [live("t1"), live("t2"), live("t3"), live("c4", parent: parent)])
+
+            #expect(harness.controller.viewedChild == nil)
+            #expect(harness.controller.visibleTerminal == "t1")
+            #expect(harness.controller.layout.spaces[0].viewedChild == child)
+            #expect(harness.controller.sidebarSections[0].rows.filter(\.isFocused).map(\.kind) == [.tab(b1)])
+        }
+    }
+
+    @Test func viewSurvivesDisconnectedMachine() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: "devbox", tab: b2, terminal: "devbox/t1"),
+            .viewChild(terminal: "devbox/c2", tab: b2)
+        )
+        try await harness.start(doc: doc, machines: [Machine(name: "devbox", state: "unreachable")], snapshot: [live("t1")])
+        #expect(harness.controller.viewedChild == nil)
+        #expect(harness.controller.layout.spaces[1].viewedChild == "devbox/c2")
+        #expect(try await harness.saved?.spaces[1].viewedChild == "devbox/c2")
+
+        let back = [live("t1"), live("devbox/t1"), live("devbox/c2", parent: "devbox/t1")]
+        await harness.api.set(machines: [Machine(name: "devbox", state: "connected")])
+        await harness.api.set(listed: back)
+        harness.feed?.yield(.snapshot(back))
+        #expect(await eventually { harness.controller.viewedChild == "devbox/c2" })
     }
 
     @Test func openingAnUnsortedTerminalAddsATabOnItsMachine() async throws {

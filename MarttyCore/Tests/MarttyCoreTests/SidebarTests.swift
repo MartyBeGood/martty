@@ -293,4 +293,46 @@ struct SidebarTests {
         let ids = (result + sections(layout, store)).flatMap { $0.rows.map(\.id) } + (result + sections(layout, store)).map(\.id)
         #expect(Set(ids).count == ids.count)
     }
+
+    // MARK: Viewing a Child
+
+    @Test func viewedChildRowIsFocusedAndItsTabRowNot() {
+        let viewing = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3"),
+            .viewChild(terminal: "t4", tab: b1)
+        )
+        let store = store(info("t1"), info("t2"), info("t3"), info("t4", parent: "t1"))
+        #expect(viewedChild(layout: viewing, store: store) == "t4")
+        let rows = sections(viewing, store)[0].rows
+        #expect(rows.map(\.kind) == [.tab(b1), .child(terminal: "t4", parentTab: b1), .tab(b2)])
+        #expect(rows.map(\.isFocused) == [false, true, false])
+
+        // In a background Space nothing is focused.
+        var background = viewing
+        background.apply(.focusSpace(s2))
+        #expect(viewedChild(layout: background, store: store) == nil)
+        #expect(sections(background, store)[0].rows.map(\.isFocused) == [false, false, false])
+    }
+
+    @Test func agentRowsOfChildrenNameTheirTab() {
+        let (layout, store) = agentsFixture()
+        let agents = groups(layout, store)[0].rows
+        #expect(agents.map(\.childTab) == [nil, b1, nil, nil, nil, nil])
+        #expect(sections(layout, store).flatMap(\.rows).allSatisfy { $0.childTab == nil })
+    }
+
+    @Test func terminalRowTitleFallsBackFromStatusTitleToAddress() {
+        var named = info("t1")
+        named.status = TerminalInfo.Status(app: "claude", state: "working", msg: nil, title: "✳ Fixing", kind: nil)
+        named.title = "zsh"
+        #expect(Naming.terminalRowTitle(named) == "Fixing")
+        named.status = nil
+        #expect(Naming.terminalRowTitle(named) == "zsh")
+        named.title = nil
+        #expect(Naming.terminalRowTitle(named) == "/bin/sh")
+        named.argv = []
+        #expect(Naming.terminalRowTitle(named) == "t1")
+    }
 }

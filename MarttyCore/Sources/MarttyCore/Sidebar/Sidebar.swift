@@ -53,6 +53,8 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
     public let isFocused: Bool
     /// Where an Agent row's Terminal lives ("Space › Tab" or "Unsorted"); nil for other rows.
     public var subtitle: String? = nil
+    /// The Tab an Agent row's Terminal is a Child of; nil for other rows.
+    public var childTab: TabID? = nil
 }
 
 /// Whether a Terminal is a Child: live, with a parent, and not placed in a Pane.
@@ -105,6 +107,15 @@ public func shownStatus(_ info: TerminalInfo, isChild: Bool) -> AgentStatus? {
     }
 }
 
+/// The focused Space's viewed Child while it is a live Child whose placed ancestor is in that Space; else nil, as for a stale doc.
+public func viewedChild(layout: Layout, store: TerminalStore) -> String? {
+    guard let space = layout.spaces.first(where: { $0.id == layout.focusedSpace }), let child = space.viewedChild,
+          isChild(child, layout: layout, store: store),
+          let tab = placedAncestorTab(of: child, layout: layout, store: store), space.tabs.contains(where: { $0.id == tab })
+    else { return nil }
+    return child
+}
+
 /// The Tab of the nearest placed ancestor (following `parent`) of an unplaced Terminal.
 public func placedAncestorTab(of terminal: String, layout: Layout, store: TerminalStore) -> TabID? {
     var visited: Set<String> = [terminal]
@@ -128,6 +139,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
     func status(_ address: String) -> AgentStatus? {
         store.terminals[address].flatMap { shownStatus($0, isChild: false) }
     }
+    let viewed = viewedChild(layout: layout, store: store)
 
     var sections = layout.spaces.map { space in
         var rows: [SidebarRow] = []
@@ -140,7 +152,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
                 id: "tab:\(tab.id.raw)", kind: .tab(tab.id),
                 title: Naming.tabName(tab, position: index + 1, terminals: store.terminals),
                 status: statuses.max { $0.urgency < $1.urgency }, depth: 0,
-                isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id
+                isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id && viewed == nil
             ))
             var visited = Set(tabTerminals)
             func descend(_ address: String, depth: Int) {
@@ -150,7 +162,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
                         if childStatus != nil { agents += 1 }
                         rows.append(SidebarRow(
                             id: "child:\(child.address)", kind: .child(terminal: child.address, parentTab: tab.id),
-                            title: title(child), status: childStatus, depth: depth, isFocused: false
+                            title: Naming.terminalRowTitle(child), status: childStatus, depth: depth, isFocused: child.address == viewed
                         ))
                     }
                     descend(child.address, depth: depth + 1)
@@ -177,7 +189,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
         func add(_ info: TerminalInfo, depth: Int) {
             guard visited.insert(info.address).inserted else { return }
             rows.append(SidebarRow(
-                id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: title(info),
+                id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: Naming.terminalRowTitle(info),
                 status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false
             ))
             for child in children[info.address] ?? [] where unsortedAddresses.contains(child.address) { add(child, depth: depth + 1) }
@@ -196,7 +208,7 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
     var groups: [SidebarSection] = []
     var pinned: [SidebarRow] = []
     // Each Terminal the sidebar shows, in sidebar order, with where it lives.
-    var shown: [(terminal: String, place: String)] = []
+    var shown: [(terminal: String, place: String, childTab: TabID?)] = []
     for section in sections {
         for row in section.rows {
             switch row.kind {
@@ -206,12 +218,12 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
                 if tab.pinned {
                     pinned.append(SidebarRow(id: "pinned:\(id.raw)", kind: .tab(id), title: place, status: row.status, depth: 0, isFocused: row.isFocused))
                 }
-                shown += tab.root.terminals.map { ($0, place) }
+                shown += tab.root.terminals.map { ($0, place, nil) }
             case .child(let terminal, let parentTab):
                 let parent = section.rows.first { $0.kind == .tab(parentTab) }?.title ?? ""
-                shown.append((terminal, "\(section.title) › \(parent)"))
+                shown.append((terminal, "\(section.title) › \(parent)", parentTab))
             case .unsorted(let terminal):
-                shown.append((terminal, section.title))
+                shown.append((terminal, section.title, nil))
             case .agent:
                 continue
             }
@@ -229,8 +241,8 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
               let status = shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), status != .idle
         else { return nil }
         let row = SidebarRow(
-            id: "agent:\(info.address)", kind: .agent(terminal: info.address), title: title(info),
-            status: status, depth: 0, isFocused: false, subtitle: entry.place
+            id: "agent:\(info.address)", kind: .agent(terminal: info.address), title: Naming.terminalRowTitle(info),
+            status: status, depth: 0, isFocused: false, subtitle: entry.place, childTab: entry.childTab
         )
         return (row, index)
     }
@@ -243,11 +255,4 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
         ))
     }
     return groups
-}
-
-/// A Terminal's own name for a row: its status title, else its title, else its command, else its address.
-private func title(_ info: TerminalInfo) -> String {
-    if let title = info.status?.title, !title.isEmpty { return Naming.terminalTitle(title) }
-    if let title = info.title, !title.isEmpty { return Naming.terminalTitle(title) }
-    return info.argv.isEmpty ? info.address : info.argv.joined(separator: " ")
 }

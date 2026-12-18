@@ -299,4 +299,130 @@ struct LayoutTests {
         edited.apply(.setPinned(tab: b2, pinned: true))
         #expect(edited == original)
     }
+
+    // MARK: Viewing a Child
+
+    private let viewLayout = layout(
+        .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+        .addTab(space: s1, tab: b2, terminal: "t2"),
+        .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3")
+    )
+
+    @Test func viewChildFocusesItsTabAndSpace() {
+        var result = viewLayout
+        result.apply(.viewChild(terminal: "c1", tab: b1))
+        #expect(result.focusedSpace == s1)
+        #expect(result.focusedTab?.id == b1)
+        #expect(result.spaces[0].viewedChild == "c1")
+        #expect(result.spaces[1].viewedChild == nil)
+    }
+
+    @Test func viewChildPersistsAcrossSpaceSwitch() {
+        var result = viewLayout
+        result.apply(.viewChild(terminal: "c1", tab: b1))
+        result.apply(.focusSpace(s2))
+        #expect(result.focusedSpace == s2)
+        result.apply(.focusSpace(s1))
+        #expect(result.spaces[0].viewedChild == "c1")
+        #expect(result.focusedTab?.id == b1)
+    }
+
+    @Test func focusTabEndsView() {
+        var result = viewLayout
+        result.apply(.viewChild(terminal: "c1", tab: b1))
+        result.apply(.focusTab(b1))
+        #expect(result.spaces[0].viewedChild == nil)
+    }
+
+    @Test func focusingOrAddingInASpaceEndsItsView() {
+        let viewing = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3"),
+            .viewChild(terminal: "c1", tab: b1),
+            .viewChild(terminal: "c3", tab: b3)
+        )
+        let edits: [LayoutEdit] = [
+            .focusTerminal("t2"),
+            .addTab(space: s1, tab: TabID(raw: "tb000000000009"), terminal: "t9"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t9"),
+        ]
+        for edit in edits {
+            var result = viewing
+            result.apply(edit)
+            #expect(result.spaces[0].viewedChild == nil, "\(edit)")
+            // Another Space's view stays.
+            #expect(result.spaces[1].viewedChild == "c3", "\(edit)")
+        }
+    }
+
+    @Test func endViewClearsOnlyThatChild() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"),
+            .viewChild(terminal: "c1", tab: b1),
+            .viewChild(terminal: "c2", tab: b2)
+        )
+        result.apply(.endView("c1"))
+        #expect(result.spaces.map(\.viewedChild) == [nil, "c2"])
+        // Focus stays on the Space that showed it.
+        #expect(result.focusedSpace == s2)
+    }
+
+    @Test func viewingAPlacedTerminalOrMissingTabIsANoOp() {
+        var result = viewLayout
+        result.apply(.viewChild(terminal: "t2", tab: b1))
+        result.apply(.viewChild(terminal: "c1", tab: TabID(raw: "tb000000000009")))
+        #expect(result == viewLayout)
+    }
+
+    @Test func placeChildAsTabInsertsAfterAndFocuses() {
+        let b9 = TabID(raw: "tb000000000009")
+        var result = viewLayout
+        result.apply(.viewChild(terminal: "c1", tab: b1))
+        result.apply(.placeChildAsTab(terminal: "c1", after: b1, tab: b9))
+        #expect(result.spaces[0].tabs.map(\.id) == [b1, b9, b2])
+        #expect(result.spaces[0].tabs[1].root == .pane(terminal: "c1"))
+        #expect(result.spaces[0].viewedChild == nil)
+        #expect(result.focusedTab?.id == b9)
+        #expect(result.focusedTab?.focusedTerminal == "c1")
+    }
+
+    @Test func placeChildAsTabIsANoOpWhenAfterIsGoneOrPlaced() {
+        let b9 = TabID(raw: "tb000000000009")
+        var result = viewLayout
+        result.apply(.placeChildAsTab(terminal: "c1", after: TabID(raw: "tb00000000000a"), tab: b9))
+        result.apply(.placeChildAsTab(terminal: "t2", after: b1, tab: b9))
+        result.apply(.placeChildAsTab(terminal: "c1", after: b1, tab: b2))
+        #expect(result == viewLayout)
+    }
+
+    @Test func viewEditsReplayIdempotently() throws {
+        let b9 = TabID(raw: "tb000000000009")
+        let edits: [LayoutEdit] = [
+            .viewChild(terminal: "c1", tab: b1),
+            .endView("c1"),
+            .viewChild(terminal: "c2", tab: b2),
+            .placeChildAsTab(terminal: "c2", after: b2, tab: b9),
+        ]
+        // Each edit applied twice gives what it gave once.
+        var result = viewLayout
+        for edit in edits {
+            result.apply(edit)
+            let once = result
+            result.apply(edit)
+            #expect(result == once, "\(edit)")
+        }
+        #expect(result.spaces[0].tabs.map(\.id) == [b1, b2, b9])
+        #expect(try JSONDecoder().decode([LayoutEdit].self, from: JSONEncoder().encode(edits)) == edits)
+    }
+
+    @Test func oldDocWithoutViewedChildDecodes() throws {
+        let doc = #"{"spaces":[{"id":"sp000000000001","tabs":[{"id":"tb000000000001","root":{"pane":{"terminal":"t1"}},"focusedTerminal":"t1"}],"focusedTab":"tb000000000001"}],"focusedSpace":"sp000000000001"}"#
+        let decoded = try JSONDecoder().decode(Layout.self, from: Data(doc.utf8))
+        #expect(decoded.spaces[0].viewedChild == nil)
+        var viewing = decoded
+        viewing.apply(.viewChild(terminal: "c1", tab: b1))
+        #expect(try JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(viewing)) == viewing)
+    }
 }

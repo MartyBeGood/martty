@@ -19,6 +19,12 @@ public enum LayoutEdit: Codable, Sendable, Equatable {
     case setPinned(tab: TabID, pinned: Bool)
     /// Removes Panes whose Terminal is not in `keeping`, only in Spaces whose Machine is in `machines` (those whose snapshot is authoritative).
     case prune(keeping: Set<String>, machines: Set<String?>)
+    /// Shows the unplaced `terminal` in place of `tab`, its placed ancestor's Tab, and focuses that Tab's Space.
+    case viewChild(terminal: String, tab: TabID)
+    /// Stops viewing `terminal` in whichever Space views it.
+    case endView(String)
+    /// Places the unplaced `terminal` as a new Tab right after `after`, wherever that Tab is by then.
+    case placeChildAsTab(terminal: String, after: TabID, tab: TabID)
 }
 
 extension Layout {
@@ -33,11 +39,13 @@ extension Layout {
             guard let s = spaces.firstIndex(where: { $0.id == spaceID }), !hasTab(tab), !allTerminals.contains(terminal) else { return }
             spaces[s].tabs.append(Tab(id: tab, name: nil, root: .pane(terminal: terminal), focusedTerminal: terminal))
             spaces[s].focusedTab = tab
+            spaces[s].viewedChild = nil
             focusedSpace = spaceID
         case .split(let target, let axis, let newTerminal):
             guard let (s, t) = indices(of: target), !allTerminals.contains(newTerminal) else { return }
             spaces[s].tabs[t].root = spaces[s].tabs[t].root.replacing(target, with: .split(axis: axis, ratio: 0.5, first: .pane(terminal: target), second: .pane(terminal: newTerminal)))
             spaces[s].tabs[t].focusedTerminal = newTerminal
+            spaces[s].viewedChild = nil
         case .remove(let terminal):
             remove(terminal)
         case .removeSpace(let id):
@@ -47,10 +55,12 @@ extension Layout {
             guard let (s, t) = indices(of: terminal) else { return }
             spaces[s].tabs[t].focusedTerminal = terminal
             spaces[s].focusedTab = spaces[s].tabs[t].id
+            spaces[s].viewedChild = nil
             focusedSpace = spaces[s].id
         case .focusTab(let tab):
             guard let s = spaces.firstIndex(where: { $0.tabs.contains { $0.id == tab } }) else { return }
             spaces[s].focusedTab = tab
+            spaces[s].viewedChild = nil
             focusedSpace = spaces[s].id
         case .focusSpace(let id):
             guard spaces.contains(where: { $0.id == id }) else { return }
@@ -76,6 +86,21 @@ extension Layout {
         case .prune(let keeping, let machines):
             let doomed = spaces.filter { machines.contains($0.machine) }.flatMap { $0.tabs.flatMap(\.root.terminals) }.filter { !keeping.contains($0) }
             for terminal in doomed { remove(terminal) }
+        case .viewChild(let terminal, let tab):
+            guard let (s, _) = indices(of: tab), !allTerminals.contains(terminal) else { return }
+            spaces[s].focusedTab = tab
+            spaces[s].viewedChild = terminal
+            focusedSpace = spaces[s].id
+        case .endView(let terminal):
+            for s in spaces.indices where spaces[s].viewedChild == terminal {
+                spaces[s].viewedChild = nil
+            }
+        case .placeChildAsTab(let terminal, let after, let tab):
+            guard let (s, t) = indices(of: after), !hasTab(tab), !allTerminals.contains(terminal) else { return }
+            spaces[s].tabs.insert(Tab(id: tab, name: nil, root: .pane(terminal: terminal), focusedTerminal: terminal), at: t + 1)
+            spaces[s].focusedTab = tab
+            spaces[s].viewedChild = nil
+            focusedSpace = spaces[s].id
         }
     }
 

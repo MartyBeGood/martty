@@ -1,7 +1,7 @@
 import AppKit
 import MarttyCore
 
-/// One surface per shown Terminal, each running `hc attach`. Only the focused Space's Panes keep theirs.
+/// One surface per shown Terminal, each running `hc attach`. Only the focused Space's Panes and the viewed Child keep theirs.
 @MainActor
 final class SurfaceCache {
     private let runtime: GhosttyRuntime

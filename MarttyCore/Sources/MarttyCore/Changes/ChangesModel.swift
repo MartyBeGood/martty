@@ -17,7 +17,7 @@ public struct ChangesTarget: Sendable, Equatable {
 /// What the changes panel watches: it refreshes when this changes.
 public struct ChangesTrigger: Sendable, Equatable {
     public let target: ChangesTarget?
-    /// The status words of the focused Tab's Terminals, in tree order.
+    /// The status words of the viewed Child, else of the focused Tab's Terminals in tree order.
     public let statuses: [String?]
 }
 

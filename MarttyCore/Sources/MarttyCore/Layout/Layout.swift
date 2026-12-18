@@ -50,6 +50,8 @@ public struct Space: Codable, Sendable, Equatable, Identifiable {
     public var name: String?
     public var tabs: [Tab]
     public var focusedTab: TabID
+    /// The Child shown in place of the focused Tab; a doc without it views none.
+    public var viewedChild: String? = nil
 }
 
 public struct Tab: Codable, Sendable, Equatable, Identifiable {
