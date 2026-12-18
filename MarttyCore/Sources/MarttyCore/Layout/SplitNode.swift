@@ -13,6 +13,11 @@ public enum SplitStep: String, Codable, Sendable {
     case first, second
 }
 
+/// The side of a Pane a dragged Pane is dropped on.
+public enum DropEdge: String, Codable, Sendable {
+    case left, right, top, bottom
+}
+
 public enum Direction: Sendable {
     case left, right, up, down
 }
@@ -58,6 +63,24 @@ extension SplitNode {
         case .split(let axis, let ratio, let first, let second):
             .split(axis: axis, ratio: ratio, first: first.replacing(terminal, with: node), second: second.replacing(terminal, with: node))
         }
+    }
+
+    /// The tree with the Panes of `a` and `b` exchanged.
+    func swapping(_ a: String, _ b: String) -> SplitNode {
+        switch self {
+        case .pane(a): .pane(terminal: b)
+        case .pane(b): .pane(terminal: a)
+        case .pane: self
+        case .split(let axis, let ratio, let first, let second):
+            .split(axis: axis, ratio: ratio, first: first.swapping(a, b), second: second.swapping(a, b))
+        }
+    }
+
+    /// Whether some split along `axis` holds exactly the Panes `first` then `second`.
+    func hasSplit(_ axis: Axis, _ first: String, _ second: String) -> Bool {
+        guard case .split(let splitAxis, _, let a, let b) = self else { return false }
+        if splitAxis == axis, a == .pane(terminal: first), b == .pane(terminal: second) { return true }
+        return a.hasSplit(axis, first, second) || b.hasSplit(axis, first, second)
     }
 
     /// The tree without `terminal`'s Pane (its sibling takes the parent split's place) and that sibling; nil when the tree was only that Pane.

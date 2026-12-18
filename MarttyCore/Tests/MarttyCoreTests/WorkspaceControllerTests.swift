@@ -494,6 +494,126 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.sidebarSections.last?.rows.map(\.kind) == [.unsorted(terminal: "t2")])
     }
 
+    // MARK: Dragging a split
+
+    /// s1: b1 = t1 | t2, b2 = t3 split t6 (t6 focused); s2 on devbox: b3 = devbox/t4. t5 is t2's Child.
+    private let moveDoc = layout(
+        .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+        .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+        .addTab(space: s1, tab: b2, terminal: "t3"),
+        .split(target: "t3", axis: .vertical, newTerminal: "t6"),
+        .addSpace(id: s2, machine: "devbox", tab: b3, terminal: "devbox/t4"),
+        .focusTerminal("t2")
+    )
+    private let moveSnapshot = [live("t1"), live("t2"), live("t3"), live("devbox/t4"), live("t5", parent: "t2"), live("t6")]
+    private let devbox = [Machine(name: "devbox", state: "connected")]
+
+    @Test func moveIntoAnotherTabSplitsRightOfFocused() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+
+        await harness.controller.move(pane: "t1", intoTab: b2)
+        await harness.settle()
+        let tabs = harness.controller.layout.spaces[0].tabs
+        #expect(tabs.first { $0.id == b2 }?.root == .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t3"), second: .split(axis: .horizontal, ratio: 0.5, first: .pane(terminal: "t6"), second: .pane(terminal: "t1"))))
+        #expect(harness.controller.layout.focusedTab?.focusedTerminal == "t1")
+        #expect(try await harness.saved == harness.controller.layout)
+    }
+
+    @Test func crossMachineMoveIsRefused() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+        let before = harness.controller.layout
+
+        #expect(!harness.controller.canMove(pane: "devbox/t4", to: s1))
+        #expect(!harness.controller.canMove(pane: "t1", to: s2))
+        #expect(harness.controller.canMove(pane: "t1", to: s1))
+        await harness.controller.move(pane: "devbox/t4", onto: "t1", edge: .left)
+        await harness.controller.move(pane: "t1", intoTab: b3)
+        await harness.controller.move(pane: "t1", toNewTabIn: s2, at: 0)
+        await harness.settle()
+        #expect(harness.controller.layout == before)
+        #expect(await harness.api.labelCalls.isEmpty)
+    }
+
+    @Test func moveRelabelsFamily() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+
+        await harness.controller.move(pane: "t2", onto: "t3", edge: .top)
+        await harness.settle()
+        #expect(harness.controller.layout.locate(terminal: "t2")! == (s1, b2))
+        #expect(await harness.api.labelled["t2"] == ["martty.space": s1.raw, "martty.tab": b2.raw])
+        #expect(await harness.api.labelled["t5"] == ["martty.space": s1.raw, "martty.tab": b2.raw])
+        #expect(await harness.api.labelled["t3"] == nil)
+
+        await harness.controller.move(pane: "t2", toNewTabIn: s1, at: 0)
+        await harness.settle()
+        let tab = harness.controller.layout.spaces[0].tabs[0]
+        #expect(tab.root == .pane(terminal: "t2"))
+        #expect(await harness.api.labelled["t5"] == ["martty.space": s1.raw, "martty.tab": tab.id.raw])
+    }
+
+    @Test func movePlacedDescendantKeepsItsLabels() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        // t6, a Pane of b2, is t2's Child; t5 is t2's unplaced Child.
+        let snapshot = moveSnapshot.filter { $0.address != "t6" } + [live("t6", parent: "t2")]
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: snapshot)
+
+        await harness.controller.move(pane: "t2", toNewTabIn: s1, at: 0)
+        await harness.settle()
+        let tab = harness.controller.layout.spaces[0].tabs[0]
+        #expect(tab.root == .pane(terminal: "t2"))
+        #expect(await harness.api.labelled["t5"] == ["martty.space": s1.raw, "martty.tab": tab.id.raw])
+        #expect(await harness.api.labelled["t6"] == nil)
+        #expect(await harness.api.labelCalls.map(\.0).sorted() == ["t2", "t5"])
+    }
+
+    @Test func moveWithinItsTabWritesNoLabels() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+
+        await harness.controller.move(pane: "t2", onto: "t1", edge: .top)
+        harness.controller.swap(pane: "t6", with: "t3")
+        await harness.settle()
+        #expect(harness.controller.layout.spaces[0].tabs[0].root == .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t2"), second: .pane(terminal: "t1")))
+        #expect(harness.controller.layout.spaces[0].tabs[1].root.terminals == ["t6", "t3"])
+        #expect(await harness.api.labelCalls.isEmpty)
+    }
+
+    @Test func failedRelabelReportsOnceAndTheLayoutStillMoves() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+        await harness.api.set(labelError: HcError(code: -32000, kind: "not_found", message: "gone"))
+
+        await harness.controller.move(pane: "t2", intoTab: b2)
+        await harness.settle()
+        #expect(harness.controller.layout.locate(terminal: "t2")! == (s1, b2))
+        #expect(try await harness.saved == harness.controller.layout)
+        #expect(harness.controller.problem != nil)
+        #expect(await harness.api.labelCalls.map(\.0) == ["t2"])
+    }
+
+    @Test func movingLastPaneIntoSiblingTabKeepsFocusOnIt() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: moveDoc, machines: devbox, snapshot: moveSnapshot)
+
+        await harness.controller.move(pane: "t2", onto: "t3", edge: .left)
+        await harness.controller.move(pane: "t1", intoTab: b2)
+        await harness.settle()
+        // b1 emptied and closed; focus stays on the moved Pane.
+        #expect(harness.controller.layout.spaces[0].tabs.map(\.id) == [b2])
+        #expect(harness.controller.layout.focusedSpace == s1)
+        #expect(harness.controller.visibleTerminal == "t1")
+    }
+
     @Test func paneExitedWhileLiveReattachesOnceThenFails() async throws {
         let harness = Harness()
         defer { harness.stop() }

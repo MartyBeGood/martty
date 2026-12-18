@@ -1,18 +1,23 @@
 import MarttyCore
 import SwiftUI
 
-/// One Terminal's surface. When its Tab has several Panes it shows a title strip and a focus border; after repeated attach failures, a Reattach overlay.
+/// One Terminal's surface. When its Tab has several Panes it shows a title strip, which drags the Pane, and a focus border; after repeated attach failures, a Reattach overlay.
 struct PaneView: View {
     let address: String
     let isFocused: Bool
     let showsFocus: Bool
+    let model: AppModel
     let controller: WorkspaceController
     let cache: SurfaceCache
 
     var body: some View {
         VStack(spacing: 0) {
             if showsFocus {
-                TitleStrip(title: terminalTitle(address, controller: controller))
+                let title = terminalTitle(address, controller: controller)
+                // Dragging the strip moves the Pane.
+                TitleStrip(title: title)
+                    .contentShape(Rectangle())
+                    .dragSource(.pane(address), title: title, model: model)
             }
             TerminalSurface(view: cache.surface(for: address), wantsFocus: isFocused)
         }
@@ -56,7 +61,7 @@ struct ViewedChildView: View {
                     .help("Close")
                     .accessibilityLabel("Close")
             }
-            PaneView(address: child, isFocused: true, showsFocus: false, controller: controller, cache: cache)
+            PaneView(address: child, isFocused: true, showsFocus: false, model: model, controller: controller, cache: cache)
         }
     }
 }

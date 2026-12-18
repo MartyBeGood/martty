@@ -76,7 +76,7 @@ private struct WorkspaceView: View {
                             ViewedChildView(child: child, model: model, controller: controller, cache: cache)
                                 .id(child)
                         } else if let tab = controller.layout.focusedTab {
-                            SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
+                            SplitView(node: tab.root, path: [], tab: tab, model: model, controller: controller, cache: cache)
                         } else {
                             ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
                         }

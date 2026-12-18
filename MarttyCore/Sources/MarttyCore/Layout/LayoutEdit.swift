@@ -25,6 +25,12 @@ public enum LayoutEdit: Codable, Sendable, Equatable {
     case endView(String)
     /// Places the unplaced `terminal` as a new Tab right after `after`, wherever that Tab is by then.
     case placeChildAsTab(terminal: String, after: TabID, tab: TabID)
+    /// Exchanges two Panes of one Tab; applies only while `first` precedes `second` in the tree, so a replay is a no-op.
+    case swapPanes(first: String, second: String)
+    /// Takes `terminal`'s Pane out (collapsing its split) and splits `onto` with it on `edge`, then removes an emptied source Tab or Space and focuses it. Same Machine only.
+    case movePane(terminal: String, onto: String, edge: DropEdge)
+    /// Makes `terminal`'s Pane a new Tab at `index` (clamped) of `space`'s Tab order before the move, then removes an emptied source Tab or Space and focuses it. Same Machine only.
+    case movePaneToNewTab(terminal: String, space: SpaceID, tab: TabID, index: Int)
 }
 
 extension Layout {
@@ -101,6 +107,34 @@ extension Layout {
             spaces[s].focusedTab = tab
             spaces[s].viewedChild = nil
             focusedSpace = spaces[s].id
+        case .swapPanes(let first, let second):
+            guard let (s, t) = indices(of: first) else { return }
+            let order = spaces[s].tabs[t].root.terminals
+            guard let a = order.firstIndex(of: first), let b = order.firstIndex(of: second), a < b else { return }
+            spaces[s].tabs[t].root = spaces[s].tabs[t].root.swapping(first, second)
+        case .movePane(let terminal, let target, let edge):
+            guard terminal != target, let (s, t) = indices(of: terminal), let (ts, tt) = indices(of: target),
+                  spaces[s].machine == spaces[ts].machine
+            else { return }
+            let axis: Axis = edge == .left || edge == .right ? .horizontal : .vertical
+            let (first, second) = edge == .left || edge == .top ? (terminal, target) : (target, terminal)
+            guard !spaces[ts].tabs[tt].root.hasSplit(axis, first, second) else { return }
+            let alone = spaces[s].tabs[t].root == .pane(terminal: terminal)
+            if !alone { remove(terminal, s, t) }
+            spaces[ts].tabs[tt].root = spaces[ts].tabs[tt].root.replacing(target, with: .split(axis: axis, ratio: 0.5, first: .pane(terminal: first), second: .pane(terminal: second)))
+            // Tab indices are unchanged so far: only trees changed.
+            if alone { remove(terminal, s, t) }
+            apply(.focusTerminal(terminal))
+        case .movePaneToNewTab(let terminal, let spaceID, let tab, let index):
+            guard !hasTab(tab), let (s, t) = indices(of: terminal), let ds = spaces.firstIndex(where: { $0.id == spaceID }),
+                  spaces[s].machine == spaces[ds].machine
+            else { return }
+            let source = spaces[s].tabs[t].id
+            spaces[ds].tabs.insert(Tab(id: tab, name: nil, root: .pane(terminal: terminal), focusedTerminal: terminal), at: min(max(index, 0), spaces[ds].tabs.count))
+            // The insert may have shifted the source Tab.
+            guard let (ss, st) = indices(of: source) else { return }
+            remove(terminal, ss, st)
+            apply(.focusTerminal(terminal))
         }
     }
 
@@ -124,6 +158,11 @@ extension Layout {
 
     private mutating func remove(_ terminal: String) {
         guard let (s, t) = indices(of: terminal) else { return }
+        remove(terminal, s, t)
+    }
+
+    /// Removes `terminal`'s Pane from the Tab at `s`, `t`, and that Tab (and its Space) when it was the only Pane.
+    private mutating func remove(_ terminal: String, _ s: Int, _ t: Int) {
         if let removed = spaces[s].tabs[t].root.removing(terminal) {
             spaces[s].tabs[t].root = removed.tree
             if spaces[s].tabs[t].focusedTerminal == terminal {

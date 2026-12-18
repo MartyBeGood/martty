@@ -266,6 +266,189 @@ struct LayoutTests {
         #expect(result.focusedTab?.focusedTerminal == "t1")
     }
 
+    // MARK: Dragging a split
+
+    /// s1: b1 = t1 | t2, b2 = t3; s2: b3 = t4.
+    private let dragLayout = layout(
+        .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+        .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+        .addTab(space: s1, tab: b2, terminal: "t3"),
+        .addSpace(id: s2, machine: nil, tab: b3, terminal: "t4"),
+        .focusTerminal("t1")
+    )
+
+    private func tab(_ layout: Layout, _ id: TabID) -> Tab? {
+        layout.spaces.lazy.flatMap(\.tabs).first { $0.id == id }
+    }
+
+    @Test func swapExchangesPanes() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .split(target: "t2", axis: .vertical, newTerminal: "t3")
+        )
+        result.apply(.swapPanes(first: "t1", second: "t3"))
+        let swapped = SplitNode.split(axis: .horizontal, ratio: 0.5, first: .pane(terminal: "t3"), second: .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t2"), second: .pane(terminal: "t1")))
+        #expect(result.spaces[0].tabs[0].root == swapped)
+        // Applying it twice equals once: `first` no longer precedes `second`.
+        result.apply(.swapPanes(first: "t1", second: "t3"))
+        #expect(result.spaces[0].tabs[0].root == swapped)
+    }
+
+    @Test func swapAcrossTabsOrWithMissingIsNoOp() {
+        var result = dragLayout
+        result.apply(.swapPanes(first: "t1", second: "t3"))
+        result.apply(.swapPanes(first: "t1", second: "t9"))
+        result.apply(.swapPanes(first: "t1", second: "t1"))
+        #expect(result == dragLayout)
+    }
+
+    @Test func edgeDropSplitsTarget() {
+        let expected: [(DropEdge, SplitNode)] = [
+            (.left, .split(axis: .horizontal, ratio: 0.5, first: .pane(terminal: "t3"), second: .pane(terminal: "t1"))),
+            (.right, .split(axis: .horizontal, ratio: 0.5, first: .pane(terminal: "t1"), second: .pane(terminal: "t3"))),
+            (.top, .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t3"), second: .pane(terminal: "t1"))),
+            (.bottom, .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t1"), second: .pane(terminal: "t3"))),
+        ]
+        for (edge, node) in expected {
+            var result = layout(
+                .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+                .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+                .split(target: "t2", axis: .vertical, newTerminal: "t3")
+            )
+            result.apply(.movePane(terminal: "t3", onto: "t1", edge: edge))
+            // t3's split collapsed into t2; t1's Pane became the new split.
+            #expect(result.spaces[0].tabs[0].root == .split(axis: .horizontal, ratio: 0.5, first: node, second: .pane(terminal: "t2")), "\(edge)")
+            #expect(result.focusedTab?.focusedTerminal == "t3")
+        }
+    }
+
+    @Test func moveAcrossTabsSplitsTargetAndFocusesMoved() {
+        var result = dragLayout
+        result.apply(.movePane(terminal: "t2", onto: "t3", edge: .bottom))
+        #expect(tab(result, b1)?.root == .pane(terminal: "t1"))
+        #expect(tab(result, b1)?.focusedTerminal == "t1")
+        #expect(tab(result, b2)?.root == .split(axis: .vertical, ratio: 0.5, first: .pane(terminal: "t3"), second: .pane(terminal: "t2")))
+        #expect(result.focusedTab?.id == b2)
+        #expect(result.focusedTab?.focusedTerminal == "t2")
+    }
+
+    @Test func movingLastPaneClosesItsTab() {
+        var result = dragLayout
+        result.apply(.movePane(terminal: "t3", onto: "t2", edge: .right))
+        #expect(result.spaces[0].tabs.map(\.id) == [b1])
+        #expect(tab(result, b1)?.root.terminals == ["t1", "t2", "t3"])
+        // Review Focus 5: focus stays on the moved Pane.
+        #expect(result.focusedSpace == s1)
+        #expect(result.focusedTab?.id == b1)
+        #expect(result.focusedTab?.focusedTerminal == "t3")
+    }
+
+    @Test func movingLastPaneClosesItsSpace() {
+        var result = dragLayout
+        result.apply(.movePane(terminal: "t4", onto: "t1", edge: .left))
+        #expect(result.spaces.map(\.id) == [s1])
+        #expect(tab(result, b1)?.root.terminals == ["t4", "t1", "t2"])
+        #expect(result.focusedSpace == s1)
+        #expect(result.focusedTab?.focusedTerminal == "t4")
+    }
+
+    @Test func dropOnSelfIsNoOp() {
+        var result = dragLayout
+        for edge in [DropEdge.left, .right, .top, .bottom] {
+            result.apply(.movePane(terminal: "t1", onto: "t1", edge: edge))
+        }
+        // Already in that position: t1 is left of t2.
+        result.apply(.movePane(terminal: "t1", onto: "t2", edge: .left))
+        result.apply(.movePane(terminal: "t9", onto: "t1", edge: .left))
+        result.apply(.movePane(terminal: "t1", onto: "t9", edge: .left))
+        #expect(result == dragLayout)
+    }
+
+    @Test func moveAcrossMachinesIsRefused() {
+        var result = dragLayout
+        result.apply(.addSpace(id: s3, machine: "devbox", tab: TabID(raw: "tb000000000004"), terminal: "devbox/t5"))
+        let before = result
+        result.apply(.movePane(terminal: "devbox/t5", onto: "t1", edge: .left))
+        result.apply(.movePaneToNewTab(terminal: "t1", space: s3, tab: TabID(raw: "tb000000000009"), index: 0))
+        #expect(result == before)
+    }
+
+    @Test func movePaneToNewTabAtIndex() {
+        let b9 = TabID(raw: "tb000000000009")
+        // s1 tabs before: [b1, b2]. Into the earlier gap (0) and the later gap (2).
+        for (index, order) in [(0, [b9, b1, b2]), (2, [b1, b2, b9])] {
+            var result = dragLayout
+            result.apply(.movePaneToNewTab(terminal: "t2", space: s1, tab: b9, index: index))
+            #expect(result.spaces[0].tabs.map(\.id) == order, "\(index)")
+            #expect(tab(result, b1)?.root == .pane(terminal: "t1"))
+            #expect(tab(result, b9)?.root == .pane(terminal: "t2"))
+            #expect(result.focusedTab?.id == b9)
+            #expect(result.focusedTab?.focusedTerminal == "t2")
+        }
+    }
+
+    @Test func movingLastPaneToNewTabRightWhereItWasKeepsFocus() {
+        let b9 = TabID(raw: "tb000000000009")
+        var result = dragLayout
+        // b2 (only t3) is at index 1; the gap before it is index 1.
+        result.apply(.movePaneToNewTab(terminal: "t3", space: s1, tab: b9, index: 1))
+        #expect(result.spaces[0].tabs.map(\.id) == [b1, b9])
+        #expect(tab(result, b9)?.root == .pane(terminal: "t3"))
+        #expect(result.focusedTab?.id == b9)
+        #expect(result.focusedTab?.focusedTerminal == "t3")
+    }
+
+    @Test func movingOnlyPaneToNewTabInOwnSpaceKeepsSpace() {
+        let b9 = TabID(raw: "tb000000000009")
+        var result = dragLayout
+        result.apply(.movePaneToNewTab(terminal: "t4", space: s2, tab: b9, index: 0))
+        #expect(result.spaces.map(\.id) == [s1, s2])
+        #expect(result.spaces[1].tabs.map(\.id) == [b9])
+        #expect(result.spaces[1].focusedTab == b9)
+        #expect(result.focusedSpace == s2)
+        #expect(result.focusedTab?.focusedTerminal == "t4")
+    }
+
+    @Test func movePaneToNewTabInAnotherSpaceClosesEmptiedSpace() {
+        let b9 = TabID(raw: "tb000000000009")
+        var result = dragLayout
+        result.apply(.movePaneToNewTab(terminal: "t4", space: s1, tab: b9, index: 1))
+        #expect(result.spaces.map(\.id) == [s1])
+        #expect(result.spaces[0].tabs.map(\.id) == [b1, b9, b2])
+        #expect(result.focusedTab?.focusedTerminal == "t4")
+    }
+
+    @Test func movePaneToNewTabIsNoOpWhenTabExistsOrTargetsMissing() {
+        var result = dragLayout
+        result.apply(.movePaneToNewTab(terminal: "t2", space: s1, tab: b3, index: 0))
+        result.apply(.movePaneToNewTab(terminal: "t9", space: s1, tab: TabID(raw: "tb000000000009"), index: 0))
+        result.apply(.movePaneToNewTab(terminal: "t2", space: s3, tab: TabID(raw: "tb000000000009"), index: 0))
+        #expect(result == dragLayout)
+    }
+
+    @Test func dragEditsReplayIdempotently() throws {
+        let b9 = TabID(raw: "tb000000000009")
+        let edits: [LayoutEdit] = [
+            .swapPanes(first: "t1", second: "t2"),
+            .movePane(terminal: "t3", onto: "t2", edge: .top),
+            .movePane(terminal: "t4", onto: "t1", edge: .right),
+            .movePaneToNewTab(terminal: "t1", space: s1, tab: b9, index: 0),
+        ]
+        // Each edit applied twice gives what it gave once.
+        var result = dragLayout
+        for edit in edits {
+            result.apply(edit)
+            let once = result
+            result.apply(edit)
+            #expect(result == once, "\(edit)")
+        }
+        #expect(result.spaces.map(\.id) == [s1])
+        #expect(result.spaces[0].tabs.map(\.id) == [b9, b1])
+        #expect(tab(result, b1)?.root.terminals == ["t3", "t2", "t4"])
+        #expect(try JSONDecoder().decode([LayoutEdit].self, from: JSONEncoder().encode(edits)) == edits)
+    }
+
     // MARK: Pinning
 
     @Test func aV1DocDecodesAsUnpinned() throws {

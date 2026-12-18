@@ -52,6 +52,8 @@ final class AppModel {
     /// While the command palette is open app shortcuts are off, as while renaming.
     var paletteOpen = false
     var closing: CloseScope?
+    /// What the drag in progress carries, so drop targets can tell while it hovers.
+    var dragging: DragItem?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var watcher: ConfigWatcher?
     @ObservationIgnored private var runtime: GhosttyRuntime?
@@ -119,6 +121,13 @@ final class AppModel {
                 NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                     MainActor.assumeIsolated { controller.appActive = active }
                 }
+            }
+            // No mouse-down reaches the app during a drag, so `dragging` is stale by then: its source vanished mid-drag and never heard the drag end.
+            NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated {
+                    if self?.dragging != nil { self?.dragging = nil }
+                }
+                return event
             }
             self.notifier = notifier
             startup = .running(controller, cache)

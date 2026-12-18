@@ -402,6 +402,51 @@ public final class WorkspaceController {
         edit(.moveTab(tab, to: index))
     }
 
+    /// Splits `target` with `pane` on `edge`, wherever `target` is.
+    public func move(pane: String, onto target: String, edge: DropEdge) async {
+        guard let (space, _) = layout.locate(terminal: target) else { return }
+        await move(pane, to: space, by: .movePane(terminal: pane, onto: target, edge: edge))
+    }
+
+    /// Makes `pane` a new Tab at `index` of `space`'s Tab order.
+    public func move(pane: String, toNewTabIn space: SpaceID, at index: Int) async {
+        await move(pane, to: space, by: .movePaneToNewTab(terminal: pane, space: space, tab: .random(), index: index))
+    }
+
+    /// Splits `tab`'s focused Pane with `pane` on its right.
+    public func move(pane: String, intoTab tab: TabID) async {
+        guard let target = layout.spaces.lazy.flatMap(\.tabs).first(where: { $0.id == tab })?.focusedTerminal else { return }
+        await move(pane: pane, onto: target, edge: .right)
+    }
+
+    /// Exchanges two Panes of one Tab.
+    public func swap(pane: String, with other: String) {
+        guard let order = layout.spaces.lazy.flatMap(\.tabs).first(where: { $0.root.terminals.contains(pane) })?.root.terminals,
+              let a = order.firstIndex(of: pane), let b = order.firstIndex(of: other)
+        else { return }
+        edit(a < b ? .swapPanes(first: pane, second: other) : .swapPanes(first: other, second: pane))
+    }
+
+    /// Whether `pane` may move into `space`: both on the same Machine.
+    public func canMove(pane: String, to space: SpaceID) -> Bool {
+        guard let (source, _) = layout.locate(terminal: pane),
+              let from = layout.spaces.first(where: { $0.id == source }), let to = layout.spaces.first(where: { $0.id == space })
+        else { return false }
+        return from.machine == to.machine
+    }
+
+    /// Applies a move of `pane` into `space`. Once saved in another Tab, it and its unplaced descendants are labelled for that Tab, best effort: the first failure reports and stops.
+    private func move(_ pane: String, to space: SpaceID, by edit: LayoutEdit) async {
+        guard canMove(pane: pane, to: space), let before = layout.locate(terminal: pane) else { return }
+        self.edit(edit)
+        // A conflict replay may drop the move; label only what the saved layout placed.
+        await waitUntilSaved()
+        guard let placed = layout.locate(terminal: pane), placed != before else { return }
+        for address in family(of: [pane], layout: layout, store: store).kill {
+            guard await setLabels(address, labels(placed.0, placed.1)) else { return }
+        }
+    }
+
     public func setPinned(tab: TabID, pinned: Bool) {
         edit(.setPinned(tab: tab, pinned: pinned))
     }
