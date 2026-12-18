@@ -30,10 +30,30 @@ struct PaletteTests {
         #expect(actions.first { $0.target == .action(.newTab) }?.detail == "⌘T")
 
         #expect(items.contains { $0.target == .space(s1) && $0.title == "app" })
-        #expect(items.contains { $0.target == .tab(b1) && $0.title == "app › 1" })
+        #expect(items.contains { $0.target == .tab(b1) && $0.title == "app › /bin/sh" && $0.detail == "/tmp" })
         #expect(items.contains { $0.target == .tab(b2) && $0.title == "app › tests" })
-        #expect(items.contains { $0.target == .terminal("t9") && $0.title == "stray" })
+        #expect(items.contains { $0.target == .terminal("t9") && $0.title == "stray" && $0.detail == "/tmp" })
         #expect(Set(items.map(\.id)).count == items.count)
+    }
+
+    @Test func filterMatchesATabsDirectoryButNotAnActionsShortcut() {
+        let tab = PaletteItem(id: "tab:1", title: "app › zsh", detail: "~/src/martty", target: .tab(b1))
+        let action = PaletteItem(id: "action:x", title: "New Tab", detail: "⌘T", target: .action(.newTab))
+        #expect(filter([tab, action], query: "martty") == [tab])
+        #expect(filter([tab, action], query: "⌘").isEmpty)
+    }
+
+    @Test func titleMatchesRankAboveDirectoryOnlyMatches() {
+        let tab = PaletteItem(id: "tab:1", title: "a › zsh", detail: "/tmp/new tab", target: .tab(b1))
+        let action = PaletteItem(id: "action:x", title: "New Tab", detail: "⌘T", target: .action(.newTab))
+        #expect(filter([tab, action], query: "new tab") == [action, tab])
+    }
+
+    @Test func itemsWithoutADirectoryMatchOnTheirTitleAlone() {
+        let space = PaletteItem(id: "space:1", title: "app", detail: nil, target: .space(s1))
+        let tab = PaletteItem(id: "tab:1", title: "app › zsh", detail: nil, target: .tab(b1))
+        #expect(filter([space, tab], query: "app ") == [tab])
+        #expect(filter([space], query: " ").isEmpty)
     }
 
     @Test func unboundActionsHaveNoDetail() {

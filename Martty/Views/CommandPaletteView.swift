@@ -31,10 +31,10 @@ struct CommandPaletteView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             HStack {
-                                Text(item.title).lineLimit(1)
+                                Text(item.title).lineLimit(1).layoutPriority(1)
                                 Spacer()
                                 if let detail = item.detail {
-                                    Text(detail).foregroundStyle(.secondary)
+                                    Text(detail).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                                 }
                             }
                             .padding(.horizontal, 10)

@@ -6,7 +6,7 @@ public struct PaletteItem: Identifiable, Equatable, Sendable {
 
     public let id: String
     public let title: String
-    /// The action's shortcut, as menus show it.
+    /// An action's shortcut, as menus show it; a Tab's or Terminal's directory, which search also matches.
     public let detail: String?
     public let target: Target
 }
@@ -23,9 +23,9 @@ public func paletteItems(sections: [SidebarSection], keys: [Action: Shortcut]) -
         for row in section.rows {
             switch row.kind {
             case .tab(let tab):
-                items.append(PaletteItem(id: "tab:\(tab.raw)", title: "\(section.title) › \(row.title)", detail: nil, target: .tab(tab)))
+                items.append(PaletteItem(id: "tab:\(tab.raw)", title: "\(section.title) › \(row.title)", detail: row.directory, target: .tab(tab)))
             case .unsorted(let terminal):
-                items.append(PaletteItem(id: "terminal:\(terminal)", title: row.title, detail: nil, target: .terminal(terminal)))
+                items.append(PaletteItem(id: "terminal:\(terminal)", title: row.title, detail: row.directory, target: .terminal(terminal)))
             case .child, .agent:
                 break
             }
@@ -34,17 +34,20 @@ public func paletteItems(sections: [SidebarSection], keys: [Action: Shortcut]) -
     return items
 }
 
-/// Items whose title contains `query` as a case-insensitive subsequence, ranked by the longest run of the query found contiguously in the title, then shorter title, then original order.
+/// Items whose title (plus directory, for non-actions) contains `query` as a case-insensitive subsequence. Title matches come first, then directory-only ones; each ranked by the longest run of the query found contiguously in the matched text, then shorter title, then original order.
 public func filter(_ items: [PaletteItem], query: String) -> [PaletteItem] {
     let query = Array(query.lowercased())
     guard !query.isEmpty else { return items }
-    let ranked: [(item: PaletteItem, run: Int, index: Int)] = items.enumerated().compactMap { index, item in
+    let ranked: [(item: PaletteItem, directoryOnly: Int, run: Int, index: Int)] = items.enumerated().compactMap { index, item in
         let title = item.title.lowercased()
-        guard isSubsequence(query, of: title) else { return nil }
-        return (item, longestRun(of: query, in: title), index)
+        if isSubsequence(query, of: title) { return (item, 0, longestRun(of: query, in: title), index) }
+        if case .action = item.target { return nil }
+        guard let directory = item.detail, !directory.isEmpty else { return nil }
+        let text = "\(title) \(directory.lowercased())"
+        return isSubsequence(query, of: text) ? (item, 1, longestRun(of: query, in: text), index) : nil
     }
     return ranked.sorted { a, b in
-        (-a.run, a.item.title.count, a.index) < (-b.run, b.item.title.count, b.index)
+        (a.directoryOnly, -a.run, a.item.title.count, a.index) < (b.directoryOnly, -b.run, b.item.title.count, b.index)
     }.map(\.item)
 }
 

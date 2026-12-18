@@ -385,9 +385,18 @@ struct SidebarView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title)
-                        .lineLimit(1)
-                        .foregroundStyle(row.kind.isNested ? .secondary : .primary)
+                    HStack(spacing: 6) {
+                        Text(row.title)
+                            .lineLimit(1)
+                            .foregroundStyle(row.kind.isNested ? .secondary : .primary)
+                            .layoutPriority(1)
+                        if let directory = row.directory {
+                            Text(directory)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     if let subtitle = row.subtitle {
                         Text(subtitle)
                             .font(.caption)

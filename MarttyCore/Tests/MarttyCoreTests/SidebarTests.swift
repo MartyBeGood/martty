@@ -52,7 +52,7 @@ struct SidebarTests {
             info("t4", status: "idle"), info("t5")
         ))
         #expect(result[0].rows.map(\.status) == [.blocked, .idle, nil])
-        #expect(result[0].rows.map(\.title) == ["1", "2", "3"])
+        #expect(result[0].rows.map(\.title) == ["/bin/sh", "/bin/sh", "/bin/sh"])
         #expect(result[0].agentCount == 4)
 
         let withError = sections(layout, store(info("t1", status: "error"), info("t2", status: "blocked")))
@@ -180,6 +180,31 @@ struct SidebarTests {
         #expect(result.map(\.machine) == ["devbox", "test", "gone"])
     }
 
+    @Test func rowsShowTheirTerminalsDirectoryUnlessItIsAnAgent() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .addTab(space: s1, tab: b2, terminal: "t3"),
+            .setPinned(tab: b1, pinned: true),
+            .setPinned(tab: b2, pinned: true),
+            .focusTab(b1)
+        )
+        var focused = info("t2", cwd: "/Users/me/src/app")
+        focused.foregroundCwd = "/Users/me/src/app/lib"
+        let store = store(
+            info("t1"), focused, info("t3", status: "working"),
+            info("t4", parent: "t2", cwd: "/Users/me"), info("t5", parent: "t2", status: "idle"), info("t6", cwd: "/var")
+        )
+        let rows = sections(layout, store).flatMap(\.rows)
+        #expect(rows.map(\.kind) == [
+            .tab(b1), .child(terminal: "t4", parentTab: b1), .child(terminal: "t5", parentTab: b1), .tab(b2), .unsorted(terminal: "t6"),
+        ])
+        #expect(rows.map(\.directory) == ["~/src/app/lib", "~", nil, nil, "/var"])
+        let groups = groups(layout, store)
+        #expect(groups[0].rows.map(\.directory) == ["~/src/app/lib", nil])
+        #expect(groups[1].rows.allSatisfy { $0.directory == nil })
+    }
+
     // MARK: Pinned
 
     @Test func noGroupsWhenNothingIsPinned() {
@@ -211,7 +236,7 @@ struct SidebarTests {
         #expect(!pinned.isUnsorted)
         #expect(pinned.rows.map(\.id) == ["pinned:\(b1.raw)", "pinned:\(b2.raw)", "pinned:\(b3.raw)"])
         #expect(pinned.rows.map(\.kind) == [.tab(b1), .tab(b2), .tab(b3)])
-        #expect(pinned.rows.map(\.title) == ["app › 1", "app › tests", "remote › 1"])
+        #expect(pinned.rows.map(\.title) == ["app › /bin/sh", "app › tests", "remote › /bin/sh"])
         #expect(pinned.rows.map(\.status) == [.blocked, nil, nil])
         #expect(pinned.rows.map(\.isFocused) == [false, true, false])
         #expect(pinned.rows.allSatisfy { $0.depth == 0 })
@@ -269,7 +294,7 @@ struct SidebarTests {
         #expect(agents.rows.map(\.id) == ["agent:t7", "agent:t5", "agent:t3", "agent:t1", "agent:t6", "agent:t2"])
         #expect(agents.rows.map(\.status) == [.error, .blocked, .blocked, .done, .done, .working])
         #expect(agents.rows.map(\.title) == ["Fixing", "Claude Code", "/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"])
-        #expect(agents.rows.map(\.subtitle) == ["Unsorted", "app › 1", "app › tests", "app › 1", "Unsorted", "app › 1"])
+        #expect(agents.rows.map(\.subtitle) == ["Unsorted", "app › /bin/sh", "app › tests", "app › /bin/sh", "Unsorted", "app › /bin/sh"])
         #expect(agents.rows.allSatisfy { $0.depth == 0 && !$0.isFocused })
         #expect(agents.agentCount == 6)
     }

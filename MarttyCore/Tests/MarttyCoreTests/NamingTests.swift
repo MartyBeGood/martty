@@ -52,23 +52,23 @@ struct NamingTests {
         result.apply(.renameSpace(s1, ""))
         #expect(spaceName(result.spaces[0], info(cwd: "/Users/me/src/app")) == "app")
         result.apply(.renameTab(b1, "build"))
-        #expect(Naming.tabName(result.spaces[0].tabs[0], position: 1, terminals: [:]) == "build")
+        #expect(Naming.tabName(result.spaces[0].tabs[0], terminals: [:]) == "build")
         result.apply(.renameTab(b1, ""))
-        #expect(Naming.tabName(result.spaces[0].tabs[0], position: 1, terminals: [:]) == "1")
+        #expect(Naming.tabName(result.spaces[0].tabs[0], terminals: [:]) == "t1")
     }
 
-    @Test func tabPrefersStatusTitleThenTitleThenPosition() {
+    @Test func tabIsNamedLikeItsFocusedTerminalsRow() {
         let tab = space().tabs[0]
-        #expect(Naming.tabName(tab, position: 2, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "fix login")
-        #expect(Naming.tabName(tab, position: 2, terminals: info(cwd: nil, title: "zsh", status: "")) == "zsh")
-        #expect(Naming.tabName(tab, position: 2, terminals: info(cwd: nil, title: "")) == "2")
-        #expect(Naming.tabName(tab, position: 3, terminals: [:]) == "3")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "fix login")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "zsh", status: "")) == "zsh")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "")) == "/bin/sh")
+        #expect(Naming.tabName(tab, terminals: [:]) == "t1")
     }
 
     @Test func namedTabKeepsItsName() {
         var tab = space().tabs[0]
         tab.name = "build"
-        #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "build")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "build")
     }
 
     @Test(arguments: [
@@ -87,7 +87,33 @@ struct NamingTests {
 
     @Test func tabNameDropsTheTitlesStatusGlyph() {
         let tab = Tab(id: b1, name: nil, root: .pane(terminal: "t1"), focusedTerminal: "t1")
-        #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, title: "✳ Claude Code")) == "Claude Code")
-        #expect(Naming.tabName(tab, position: 1, terminals: info(cwd: nil, status: "⠐ Fixing it")) == "Fixing it")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "✳ Claude Code")) == "Claude Code")
+        #expect(Naming.tabName(tab, terminals: info(cwd: nil, status: "⠐ Fixing it")) == "Fixing it")
+    }
+
+    // MARK: Row directory
+
+    private func directory(_ address: String = "t1", cwd: String?, foreground: String? = nil, status: String? = nil) -> String? {
+        Naming.rowDirectory(info(address, cwd: cwd, foreground: foreground, status: status)[address]!, home: home)
+    }
+
+    @Test func rowDirectoryPrefersTheForegroundsDirectory() {
+        #expect(directory(cwd: "/tmp", foreground: "/opt/src") == "/opt/src")
+        #expect(directory(cwd: "/tmp") == "/tmp")
+        #expect(directory(cwd: nil) == nil)
+    }
+
+    @Test func rowDirectoryAbbreviatesTheLocalHome() {
+        #expect(directory(cwd: "/Users/me") == "~")
+        #expect(directory(cwd: "/Users/me/src/app") == "~/src/app")
+        #expect(directory(cwd: "/Users/meg/src") == "/Users/meg/src")
+    }
+
+    @Test func remoteRowDirectoryIsShownInFull() {
+        #expect(directory("devbox/t1", cwd: "/Users/me/src") == "/Users/me/src")
+    }
+
+    @Test func agentsShowNoRowDirectory() {
+        #expect(directory(cwd: "/tmp", status: "") == nil)
     }
 }

@@ -51,6 +51,8 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
     public let status: AgentStatus?
     public let depth: Int
     public let isFocused: Bool
+    /// The row's Terminal's directory, shown after the title (`Naming.rowDirectory`); nil for Agents and Agent rows.
+    public var directory: String? = nil
     /// Where an Agent row's Terminal lives ("Space › Tab" or "Unsorted"); nil for other rows.
     public var subtitle: String? = nil
     /// The Tab an Agent row's Terminal is a Child of; nil for other rows.
@@ -144,15 +146,16 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
     var sections = layout.spaces.map { space in
         var rows: [SidebarRow] = []
         var agents = 0
-        for (index, tab) in space.tabs.enumerated() {
+        for tab in space.tabs {
             let tabTerminals = tab.root.terminals
             let statuses = tabTerminals.compactMap(status)
             agents += statuses.count
             rows.append(SidebarRow(
                 id: "tab:\(tab.id.raw)", kind: .tab(tab.id),
-                title: Naming.tabName(tab, position: index + 1, terminals: store.terminals),
+                title: Naming.tabName(tab, terminals: store.terminals),
                 status: statuses.max { $0.urgency < $1.urgency }, depth: 0,
-                isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id && viewed == nil
+                isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id && viewed == nil,
+                directory: store.terminals[tab.focusedTerminal].flatMap { Naming.rowDirectory($0, home: home) }
             ))
             var visited = Set(tabTerminals)
             func descend(_ address: String, depth: Int) {
@@ -162,7 +165,8 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
                         if childStatus != nil { agents += 1 }
                         rows.append(SidebarRow(
                             id: "child:\(child.address)", kind: .child(terminal: child.address, parentTab: tab.id),
-                            title: Naming.terminalRowTitle(child), status: childStatus, depth: depth, isFocused: child.address == viewed
+                            title: Naming.terminalRowTitle(child), status: childStatus, depth: depth, isFocused: child.address == viewed,
+                            directory: Naming.rowDirectory(child, home: home)
                         ))
                     }
                     descend(child.address, depth: depth + 1)
@@ -190,7 +194,8 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
             guard visited.insert(info.address).inserted else { return }
             rows.append(SidebarRow(
                 id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: Naming.terminalRowTitle(info),
-                status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false
+                status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false,
+                directory: Naming.rowDirectory(info, home: home)
             ))
             for child in children[info.address] ?? [] where unsortedAddresses.contains(child.address) { add(child, depth: depth + 1) }
         }
@@ -216,7 +221,10 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
                 guard let tab = layout.spaces.lazy.flatMap(\.tabs).first(where: { $0.id == id }) else { continue }
                 let place = "\(section.title) › \(row.title)"
                 if tab.pinned {
-                    pinned.append(SidebarRow(id: "pinned:\(id.raw)", kind: .tab(id), title: place, status: row.status, depth: 0, isFocused: row.isFocused))
+                    pinned.append(SidebarRow(
+                        id: "pinned:\(id.raw)", kind: .tab(id), title: place, status: row.status, depth: 0, isFocused: row.isFocused,
+                        directory: row.directory
+                    ))
                 }
                 shown += tab.root.terminals.map { ($0, place, nil) }
             case .child(let terminal, let parentTab):
