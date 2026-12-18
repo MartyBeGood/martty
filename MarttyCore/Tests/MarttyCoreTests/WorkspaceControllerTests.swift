@@ -589,4 +589,156 @@ struct WorkspaceControllerTests {
         harness.controller.apply(config: config)
         #expect(harness.controller.config == config)
     }
+
+    // MARK: Seen done
+
+    private func done(_ address: String, turn: UInt64 = 2, seen: String? = nil) -> TerminalInfo {
+        var info = live(address, status: "done")
+        info.turn = turn
+        if let seen { info.labels["martty.seen"] = seen }
+        return info
+    }
+
+    private let seenLayout = layout(
+        .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+        .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+        .addTab(space: s1, tab: b2, terminal: "t3"),
+        .addSpace(id: s2, machine: nil, tab: b3, terminal: "t4"),
+        .focusTerminal("t1")
+    )
+
+    private func seenCalls(_ harness: Harness) async -> [[String]] {
+        await harness.api.labelCalls.map { [$0.0] + $0.1.map { "\($0.key)=\($0.value)" } }
+    }
+
+    @Test func focusingDoneAgentLabelsItSeen() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1"), done("t2", turn: 2), done("t3", turn: 3), done("t4", turn: 4)])
+        #expect(await harness.api.labelCalls.isEmpty)
+
+        harness.controller.focus(terminal: "t2")
+        await harness.settle()
+        #expect(await seenCalls(harness) == [["t2", "martty.seen=2"]])
+
+        harness.controller.focus(tab: b2)
+        await harness.settle()
+        #expect(await seenCalls(harness).last == ["t3", "martty.seen=3"])
+
+        harness.controller.focus(space: s2)
+        await harness.settle()
+        #expect(await seenCalls(harness).last == ["t4", "martty.seen=4"])
+        #expect(await harness.api.labelCalls.count == 3)
+    }
+
+    @Test func doneWhileVisibleAndActiveIsSeen() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1", status: "working"), live("t2")])
+        let doneStatus = TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)
+
+        await harness.send(.status(terminal: "t1", doneStatus))
+        #expect(await seenCalls(harness) == [["t1", "martty.seen=1"]])
+        // hc's own turn event for the same turn doesn't write again.
+        await harness.send(.turn(terminal: "t1", 1))
+        #expect(await harness.api.labelCalls.count == 1)
+
+        // A done in a Pane that isn't the focused one stays unseen.
+        await harness.send(.status(terminal: "t2", doneStatus))
+        #expect(await harness.api.labelCalls.count == 1)
+    }
+
+    @Test func doneWhileInactiveIsNotSeen() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: seenLayout, snapshot: [live("t1", status: "working")])
+        await harness.send(.status(terminal: "t1", TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)))
+        #expect(await harness.api.labelCalls.isEmpty)
+    }
+
+    @Test func becomingActiveMarksVisible() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: seenLayout, snapshot: [done("t1", turn: 5)])
+        #expect(await harness.api.labelCalls.isEmpty)
+
+        harness.controller.appActive = true
+        await harness.settle()
+        #expect(await seenCalls(harness) == [["t1", "martty.seen=5"]])
+    }
+
+    @Test func resyncMarksVisible() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [done("t1", turn: 6)])
+        #expect(await seenCalls(harness) == [["t1", "martty.seen=6"]])
+    }
+
+    @Test func seenIsWrittenOncePerTurn() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1"), done("t2", turn: 2)])
+
+        harness.controller.focus(terminal: "t2")
+        harness.controller.focus(terminal: "t1")
+        harness.controller.focus(terminal: "t2")
+        await harness.settle()
+        #expect(await harness.api.labelCalls.count == 1)
+
+        // Its next turn is written again.
+        await harness.send(.status(terminal: "t2", TerminalInfo.Status(app: "hgtest", state: "working", msg: nil, title: nil, kind: nil)))
+        await harness.send(.status(terminal: "t2", TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)))
+        #expect(await seenCalls(harness).last == ["t2", "martty.seen=3"])
+    }
+
+    @Test func failedSeenWriteReportsOnceAndIsNotRetriedThisTurn() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1"), done("t2", turn: 2)])
+        await harness.api.set(labelError: HcError(code: -32000, kind: "not_found", message: "gone"))
+
+        harness.controller.focus(terminal: "t2")
+        await harness.settle()
+        #expect(await harness.api.labelCalls.count == 1)
+        #expect(harness.controller.problem != nil)
+
+        harness.controller.dismissProblem()
+        harness.controller.focus(terminal: "t1")
+        harness.controller.focus(terminal: "t2")
+        await harness.send(.title(terminal: "t2", "x"))
+        #expect(await harness.api.labelCalls.count == 1)
+        #expect(harness.controller.problem == nil)
+    }
+
+    @Test func aSuccessfulSeenWriteLeavesARequestProblemAlone() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1"), done("t2", turn: 2)])
+        await harness.api.set(runError: HcError(code: -32000, kind: "spawn_failed", message: "spawn_failed"))
+        await harness.controller.perform(.newTab)
+        #expect(harness.controller.problem != nil)
+
+        harness.controller.focus(terminal: "t2")
+        await harness.settle()
+        #expect(await harness.api.labelCalls.count == 1)
+        #expect(harness.controller.problem != nil)
+    }
+
+    @Test func nonDoneIsNeverMarked() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        harness.controller.appActive = true
+        try await harness.start(doc: seenLayout, snapshot: [live("t1", status: "working"), live("t2", status: "blocked"), live("t3", status: "idle")])
+        harness.controller.focus(terminal: "t2")
+        harness.controller.focus(tab: b2)
+        harness.controller.focus(terminal: "t1")
+        await harness.settle()
+        #expect(await harness.api.labelCalls.isEmpty)
+    }
 }

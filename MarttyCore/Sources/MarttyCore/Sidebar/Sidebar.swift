@@ -61,9 +61,10 @@ public func isChild(_ address: String, layout: Layout, store: TerminalStore) -> 
     return info.state == "live" && info.parent != nil && !layout.allTerminals.contains(address)
 }
 
-/// The status the sidebar shows for a Terminal. A Child's done reads as idle and its error as blocked.
+/// The status the sidebar shows for a Terminal. A seen done reads as idle, and so does a Child's; a Child's error reads as blocked.
 public func shownStatus(_ info: TerminalInfo, isChild: Bool) -> AgentStatus? {
     let status = AgentStatus(info.status?.state)
+    if info.isSeen { return .idle }
     guard isChild else { return status }
     switch status {
     case .done: return .idle
@@ -93,7 +94,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
         if let parent = info.parent { children[parent, default: []].append(info) }
     }
     func status(_ address: String) -> AgentStatus? {
-        AgentStatus(store.terminals[address]?.status?.state)
+        store.terminals[address].flatMap { shownStatus($0, isChild: false) }
     }
 
     var sections = layout.spaces.map { space in

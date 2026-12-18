@@ -3,6 +3,7 @@ public enum HcEvent: Sendable, Equatable {
     case created(TerminalInfo)
     case foreground(terminal: String, cwd: String?)
     case status(terminal: String, TerminalInfo.Status?)
+    case turn(terminal: String, UInt64)
     case title(terminal: String, String?)
     case labels(terminal: String, [String: String])
     case finished(terminal: String)
@@ -30,6 +31,9 @@ public enum HcEvent: Sendable, Equatable {
         case "status":
             struct Data: Decodable { let status: TerminalInfo.Status? }
             return .status(terminal: try address(), try data.decode(Data.self).status)
+        case "turn":
+            struct Data: Decodable { let turn: UInt64 }
+            return .turn(terminal: try address(), try data.decode(Data.self).turn)
         case "title":
             struct Data: Decodable { let title: String? }
             return .title(terminal: try address(), try data.decode(Data.self).title)

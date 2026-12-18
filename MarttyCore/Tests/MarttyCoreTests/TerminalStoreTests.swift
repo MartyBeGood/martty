@@ -69,6 +69,7 @@ struct TerminalDecodingTests {
 
         #expect(try fixtureEvent("event.foreground") == .foreground(terminal: "t1", cwd: "/usr"))
         #expect(try fixtureEvent("event.status") == .status(terminal: "t1", TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)))
+        #expect(try fixtureEvent("event.turn") == .turn(terminal: "t1", 1))
         #expect(try fixtureEvent("event.title") == .title(terminal: "t1", "hg-title"))
         #expect(try fixtureEvent("event.labels") == .labels(terminal: "t1", ["extra": "yes", "hgtest": "1"]))
         #expect(try fixtureEvent("event.finished") == .finished(terminal: "t1"))
@@ -84,7 +85,7 @@ struct TerminalDecodingTests {
     }
 
     @Test func unknownTypeBecomesOther() throws {
-        #expect(try HcEvent.decode(type: "turn", terminal: "t1", data: .object(["turn": .number(2)])) == .other(type: "turn"))
+        #expect(try HcEvent.decode(type: "size", terminal: "t1", data: .object(["cols": .number(80)])) == .other(type: "size"))
     }
 
     @Test func terminalEventWithoutAddressThrows() {
@@ -118,6 +119,36 @@ struct TerminalStoreTests {
         let working = TerminalInfo.Status(app: "hgtest", state: "working", msg: "step 2", title: nil, kind: nil)
         #expect(store.apply(.event(.status(terminal: "t1", working))) == [.updated("t1")])
         #expect(store.terminals["t1"]?.status?.msg == "step 2")
+    }
+
+    @Test func turnDecodesAndAdvancesWhenLeavingWorking() throws {
+        struct ListResult: Decodable { let terminals: [TerminalInfo] }
+        #expect(try fixture("terminal.list").decode(ListResult.self).terminals.map(\.turn) == [0, 0])
+        let decoded = try JSONDecoder().decode(TerminalInfo.self, from: Data(#"{"address":"t1","argv":[],"state":"live","turn":4}"#.utf8))
+        #expect(decoded.turn == 4)
+
+        var store = store(terminal("t1", status: "working"))
+        let done = TerminalInfo.Status(app: "hgtest", state: "done", msg: nil, title: nil, kind: nil)
+        _ = store.apply(.event(.status(terminal: "t1", done)))
+        #expect(store.terminals["t1"]?.turn == 1)
+        // Leaving a state other than working doesn't advance it.
+        let idle = TerminalInfo.Status(app: "hgtest", state: "idle", msg: nil, title: nil, kind: nil)
+        _ = store.apply(.event(.status(terminal: "t1", idle)))
+        #expect(store.terminals["t1"]?.turn == 1)
+        // hc's own turn event overwrites the mirrored value.
+        #expect(store.apply(.event(try fixtureEvent("event.turn"))) == [.updated("t1")])
+        #expect(store.terminals["t1"]?.turn == 1)
+        #expect(store.apply(.event(.turn(terminal: "t1", 7))) == [.updated("t1")])
+        #expect(store.terminals["t1"]?.turn == 7)
+    }
+
+    @Test func snapshotOverwritesMirroredTurn() {
+        var store = store(terminal("t1", status: "working"))
+        _ = store.apply(.event(.status(terminal: "t1", TerminalInfo.Status(app: nil, state: "done", msg: nil, title: nil, kind: nil))))
+        var fresh = terminal("t1", status: "done")
+        fresh.turn = 5
+        _ = store.apply(.snapshot([fresh]))
+        #expect(store.terminals["t1"]?.turn == 5)
     }
 
     @Test func foregroundUpdatesForegroundCwd() throws {
@@ -167,7 +198,7 @@ struct TerminalStoreTests {
 
     @Test func eventForUnknownAddressIsIgnored() throws {
         var store = store(terminal("t2"))
-        for name in ["event.foreground", "event.status", "event.title", "event.labels", "event.finished", "event.removed", "event.lost", "event.restarted"] {
+        for name in ["event.foreground", "event.status", "event.turn", "event.title", "event.labels", "event.finished", "event.removed", "event.lost", "event.restarted"] {
             #expect(store.apply(.event(try fixtureEvent(name))) == [], "\(name)")
         }
         #expect(store.terminals == ["t2": terminal("t2")])
@@ -175,7 +206,7 @@ struct TerminalStoreTests {
 
     @Test func otherEventChangesNothing() {
         var store = store(terminal("t1"))
-        #expect(store.apply(.event(.other(type: "turn"))) == [])
+        #expect(store.apply(.event(.other(type: "size"))) == [])
         #expect(store.terminals == ["t1": terminal("t1")])
     }
 }

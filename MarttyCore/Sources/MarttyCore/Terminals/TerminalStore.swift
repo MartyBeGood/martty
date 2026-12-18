@@ -28,8 +28,14 @@ public struct TerminalStore: Sendable {
             return update(address) { $0.foregroundCwd = cwd }
         case .event(.status(let address, let status)):
             let from = terminals[address]?.status?.state
-            let changes = update(address) { $0.status = status }
+            // hc's `turn` event follows a status event; mirroring its rule keeps `turn` right in between.
+            let changes = update(address) {
+                if from == "working", let status, status.state != "working" { $0.turn += 1 }
+                $0.status = status
+            }
             return changes.isEmpty || from == status?.state ? changes : [.statusChanged(address, from: from, to: status?.state)]
+        case .event(.turn(let address, let turn)):
+            return update(address) { $0.turn = turn }
         case .event(.title(let address, let title)):
             return update(address) { $0.title = title }
         case .event(.labels(let address, let labels)):

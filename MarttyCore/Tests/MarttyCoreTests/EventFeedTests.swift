@@ -62,8 +62,8 @@ struct EventFeedTests {
         var (_, messages) = try await subscribedFeed(transport)
         _ = try await messages.next()
 
-        transport.push(#"{"jsonrpc":"2.0","method":"event","params":{"data":{"turn":2},"seq":1930,"terminal":"t1","type":"turn"}}"#)
-        #expect(try await messages.next() == .event(.other(type: "turn")))
+        transport.push(#"{"jsonrpc":"2.0","method":"event","params":{"data":{"cols":80},"seq":1930,"terminal":"t1","type":"size"}}"#)
+        #expect(try await messages.next() == .event(.other(type: "size")))
     }
 
     @Test func throwsWhenConnectionEnds() async throws {

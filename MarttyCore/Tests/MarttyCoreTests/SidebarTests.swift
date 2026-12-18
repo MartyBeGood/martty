@@ -77,6 +77,24 @@ struct SidebarTests {
         #expect(!isChild("t1", layout: layout, store: store))
     }
 
+    @Test func seenDoneShowsIdle() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        var done = info("t1", status: "done", labels: ["martty.seen": "3"])
+        done.turn = 3
+        let seen = store(done)
+        #expect(sections(layout, seen)[0].rows[0].status == .idle)
+        #expect(groups(layout, seen).isEmpty)
+
+        done.labels["martty.seen"] = "2"
+        let stale = store(done)
+        #expect(sections(layout, stale)[0].rows[0].status == .done)
+        #expect(groups(layout, stale)[0].rows.map(\.kind) == [.agent(terminal: "t1")])
+
+        done.labels["martty.seen"] = "3"
+        done.status = TerminalInfo.Status(app: nil, state: "working", msg: nil, title: nil, kind: nil)
+        #expect(!done.isSeen)
+    }
+
     @Test func childErrorShowsBlocked() {
         let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
         let store = store(info("t1"), info("t2", parent: "t1", status: "error"))

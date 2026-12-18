@@ -28,6 +28,8 @@ actor FakeHcAPI: HcAPI {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     var killed: [String] = []
     var labelled: [String: [String: String]] = [:]
+    var labelCalls: [(String, [String: String])] = []
+    var labelError: (any Error)?
     var docValue: JSONValue?
     var docVersion: UInt64 = 0
     var docSetCalls = 0
@@ -52,6 +54,8 @@ actor FakeHcAPI: HcAPI {
     }
 
     func label(_ address: String, _ labels: [String: String]) async throws {
+        labelCalls.append((address, labels))
+        if let labelError { throw labelError }
         labelled[address, default: [:]].merge(labels) { $1 }
     }
 
@@ -96,6 +100,7 @@ actor FakeHcAPI: HcAPI {
     func set(machines: [Machine]) { machineList = machines }
     func set(listed: [TerminalInfo]) { self.listed = listed }
     func set(listError: (any Error)?) { self.listError = listError }
+    func set(labelError: (any Error)?) { self.labelError = labelError }
     func set(runError: (any Error)?) { self.runError = runError }
     func set(docSetError: (any Error)?) { self.docSetError = docSetError }
     func set(alwaysConflict: Bool) { self.alwaysConflict = alwaysConflict }

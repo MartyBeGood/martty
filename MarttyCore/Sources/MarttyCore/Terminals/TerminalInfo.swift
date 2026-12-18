@@ -22,6 +22,13 @@ public struct TerminalInfo: Sendable, Equatable {
     public var parent: String?
     /// The foreground process's directory (`foreground.cwd`).
     public var foregroundCwd: String?
+    /// Goes up each time the status leaves `working`; absent = 0.
+    public var turn: UInt64 = 0
+
+    /// Whether this is a done whose turn the user has already seen (`martty.seen` names that turn).
+    public var isSeen: Bool {
+        status?.state == "done" && labels["martty.seen"] == String(turn)
+    }
 
     /// The Machine prefix of `address` (`devbox` in `devbox/t1`); nil for the local Mac.
     public var machine: String? {
@@ -31,7 +38,7 @@ public struct TerminalInfo: Sendable, Equatable {
 
 extension TerminalInfo: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case address, argv, cwd, state, status, title, labels, parent, foreground
+        case address, argv, cwd, state, status, title, labels, parent, foreground, turn
     }
 
     private struct Foreground: Decodable { let cwd: String? }
@@ -47,6 +54,7 @@ extension TerminalInfo: Decodable {
         labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         parent = try container.decodeIfPresent(String.self, forKey: .parent)
         foregroundCwd = try container.decodeIfPresent(Foreground.self, forKey: .foreground)?.cwd
+        turn = try container.decodeIfPresent(UInt64.self, forKey: .turn) ?? 0
     }
 }
 

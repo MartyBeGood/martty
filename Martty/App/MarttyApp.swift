@@ -119,6 +119,12 @@ final class AppModel {
             }
             let notifier = Notifier(controller: controller) { [weak self] in self?.config.notifications ?? false }
             controller.onStatusChange = { notifier.statusChanged($0, from: $1) }
+            controller.appActive = NSApp.isActive
+            for (name, active) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated { controller.appActive = active }
+                }
+            }
             self.notifier = notifier
             startup = .running(controller, cache)
             Task { await controller.run() }

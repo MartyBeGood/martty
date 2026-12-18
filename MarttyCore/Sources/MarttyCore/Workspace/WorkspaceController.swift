@@ -16,6 +16,12 @@ public final class WorkspaceController {
     public private(set) var attachFailed: Set<String> = []
     /// Called with a Terminal's new facts and its previous status word.
     public var onStatusChange: ((TerminalInfo, _ from: String?) -> Void)?
+    /// Whether Martty is the frontmost app; the app keeps it current. Nothing counts as seen while it is false.
+    public var appActive = false {
+        didSet { if appActive && !oldValue { markVisibleSeen() } }
+    }
+    /// The Terminal the user is looking at: the focused Tab's focused Pane.
+    public var visibleTerminal: String? { layout.focusedTab?.focusedTerminal }
     /// Terminals whose Pane should attach again.
     public let reattachRequests: AsyncStream<String>
 
@@ -53,6 +59,8 @@ public final class WorkspaceController {
     @ObservationIgnored private var problemKind: ProblemKind?
     /// Terminals already reattached automatically in their current live period.
     @ObservationIgnored private var reattached: Set<String> = []
+    /// The turn of each Terminal's last `martty.seen` write attempt, kept after a failure so it isn't retried that turn.
+    @ObservationIgnored private var attemptedSeen: [String: UInt64] = [:]
 
     public init(session: any SessionSource, config: AppConfig, home: String, isRepoRoot: @escaping (String) -> Bool) {
         self.session = session
@@ -110,6 +118,7 @@ public final class WorkspaceController {
                 await prune(Set([nil] + machines.filter { $0.state == "connected" }.map(\.name)))
             case .finished(let terminal), .removed(let terminal):
                 attachFailed.remove(terminal)
+                attemptedSeen[terminal] = nil
                 reattached.remove(terminal)
                 edit(.remove(terminal: terminal))
             case .statusChanged(let terminal, let from, _):
@@ -125,6 +134,16 @@ public final class WorkspaceController {
                 break
             }
         }
+        markVisibleSeen()
+    }
+
+    /// Labels the visible Terminal's done as seen, at most once per turn. A failed write reports like any request and waits for the next turn.
+    private func markVisibleSeen() {
+        guard appActive, let terminal = visibleTerminal, let info = store.terminals[terminal],
+              info.status?.state == "done", !info.isSeen, attemptedSeen[terminal] != info.turn
+        else { return }
+        attemptedSeen[terminal] = info.turn
+        Task { _ = await setLabels(terminal, ["martty.seen": String(info.turn)], resolvesRequest: false) }
     }
 
     /// Re-reads the Machines; one that became connected has its Panes pruned.
@@ -147,6 +166,7 @@ public final class WorkspaceController {
         let before = layout
         layout.apply(edit)
         if layout != before { saver?.record(edit) }
+        markVisibleSeen()
     }
 
     func waitUntilSaved() async {
@@ -265,14 +285,15 @@ public final class WorkspaceController {
         edit(.remove(terminal: terminal))
     }
 
-    private func setLabels(_ terminal: String, _ labels: [String: String]) async -> Bool {
+    /// `resolvesRequest` is false for writes the user didn't ask for, so a success doesn't clear another request's problem.
+    private func setLabels(_ terminal: String, _ labels: [String: String], resolvesRequest: Bool = true) async -> Bool {
         guard let api else {
             report(.connection, "Not connected to hc.")
             return false
         }
         do {
             try await api.label(terminal, labels)
-            resolve(.request)
+            if resolvesRequest { resolve(.request) }
             return true
         } catch {
             report(.request, "Could not label \(terminal): \(error)")
