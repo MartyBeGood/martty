@@ -111,7 +111,8 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         generation = token
         updateDisplayID()
         updateScaleAndSize()
-        if focused { ghostty_surface_set_focus(created, true) }
+        // libghostty surfaces start focused; `focused` is whether this view is first responder.
+        ghostty_surface_set_focus(created, focused)
     }
 
     // MARK: Called by GhosttyRuntime on the main actor
