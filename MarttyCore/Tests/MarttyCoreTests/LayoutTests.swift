@@ -207,6 +207,65 @@ struct LayoutTests {
         #expect(result.spaces[0].tabs[0].name == nil)
     }
 
+    // MARK: Moving
+
+    @Test func moveSpaceToIndex() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"),
+            .addSpace(id: s3, machine: nil, tab: b3, terminal: "t3")
+        )
+        result.apply(.moveSpace(s1, to: 2))
+        #expect(result.spaces.map(\.id) == [s2, s3, s1])
+        result.apply(.moveSpace(s1, to: 2))
+        #expect(result.spaces.map(\.id) == [s2, s3, s1])
+        result.apply(.moveSpace(s1, to: 0))
+        #expect(result.spaces.map(\.id) == [s1, s2, s3])
+        result.apply(.moveSpace(s1, to: 99))
+        #expect(result.spaces.map(\.id) == [s2, s3, s1])
+        result.apply(.moveSpace(s1, to: -5))
+        #expect(result.spaces.map(\.id) == [s1, s2, s3])
+    }
+
+    @Test func moveTabStaysInItsSpace() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .addTab(space: s1, tab: b3, terminal: "t3"),
+            .addSpace(id: s2, machine: nil, tab: TabID(raw: "tb000000000004"), terminal: "t4")
+        )
+        result.apply(.moveTab(b3, to: 0))
+        #expect(result.spaces[0].tabs.map(\.id) == [b3, b1, b2])
+        result.apply(.moveTab(b3, to: 0))
+        #expect(result.spaces[0].tabs.map(\.id) == [b3, b1, b2])
+        result.apply(.moveTab(b3, to: 99))
+        #expect(result.spaces[0].tabs.map(\.id) == [b1, b2, b3])
+        #expect(result.spaces[1].tabs.count == 1)
+    }
+
+    @Test func moveMissingIsNoOp() {
+        var result = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let before = result
+        result.apply(.moveSpace(s2, to: 0))
+        result.apply(.moveTab(b2, to: 0))
+        #expect(result == before)
+    }
+
+    @Test func movesLeaveFocusAlone() {
+        var result = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3"),
+            .focusTab(b1)
+        )
+        let before = result
+        result.apply(.moveSpace(s2, to: 0))
+        result.apply(.moveTab(b2, to: 0))
+        #expect(result.focusedSpace == before.focusedSpace)
+        #expect(result.focusedTab?.id == b1)
+        #expect(result.focusedTab?.focusedTerminal == "t1")
+    }
+
     // MARK: Pinning
 
     @Test func aV1DocDecodesAsUnpinned() throws {

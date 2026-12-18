@@ -371,6 +371,18 @@ public final class WorkspaceController {
         edit(.focusTerminal(terminal))
     }
 
+    public func move(space: SpaceID, to index: Int) {
+        edit(.moveSpace(space, to: index))
+    }
+
+    public func move(tab: TabID, to index: Int) {
+        edit(.moveTab(tab, to: index))
+    }
+
+    public func setPinned(tab: TabID, pinned: Bool) {
+        edit(.setPinned(tab: tab, pinned: pinned))
+    }
+
     public func setRatio(tab: TabID, path: [SplitStep], ratio: Double) {
         edit(.setRatio(tab: tab, path: path, ratio: ratio))
     }

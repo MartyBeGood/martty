@@ -680,6 +680,26 @@ struct WorkspaceControllerTests {
         #expect(harness.controller.sidebarSections[0].title == "work")
     }
 
+    @Test func movesAndPinningNameTheirTargetAndAreSaved() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        try await harness.start(doc: layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"), .addTab(space: s1, tab: b2, terminal: "t2"), .addSpace(id: s2, machine: nil, tab: b3, terminal: "t3"), .focusTab(b1)), snapshot: [live("t1"), live("t2"), live("t3")])
+
+        harness.controller.move(space: s2, to: 0)
+        harness.controller.move(tab: b2, to: 0)
+        // Pins the named Tab, not the focused one.
+        harness.controller.setPinned(tab: b2, pinned: true)
+        await harness.settle()
+
+        let saved = try #require(try await harness.saved)
+        #expect(saved.spaces.map(\.id) == [s2, s1])
+        #expect(saved.spaces[1].tabs.map(\.id) == [b2, b1])
+        #expect(saved.spaces[1].tabs.map(\.pinned) == [true, false])
+        #expect(saved.focusedTab?.id == b1)
+        harness.controller.setPinned(tab: b2, pinned: false)
+        #expect(harness.controller.layout.spaces[1].tabs[0].pinned == false)
+    }
+
     @Test func pinTabFlipsTheFocusedTabsPin() async throws {
         let harness = Harness()
         defer { harness.stop() }

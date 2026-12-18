@@ -10,6 +10,10 @@ public enum LayoutEdit: Codable, Sendable, Equatable {
     case focusSpace(SpaceID)
     case renameSpace(SpaceID, String)
     case renameTab(TabID, String)
+    /// Names the target index (clamped), not "up one", so replaying it is idempotent.
+    case moveSpace(SpaceID, to: Int)
+    /// The index is within the Tab's own Space.
+    case moveTab(TabID, to: Int)
     case setRatio(tab: TabID, path: [SplitStep], ratio: Double)
     /// Names the value, not a toggle, so replaying it after a version conflict is idempotent.
     case setPinned(tab: TabID, pinned: Bool)
@@ -57,6 +61,12 @@ extension Layout {
         case .renameTab(let tab, let name):
             guard let (s, t) = indices(of: tab) else { return }
             spaces[s].tabs[t].name = name.isEmpty ? nil : name
+        case .moveSpace(let id, let index):
+            guard let s = spaces.firstIndex(where: { $0.id == id }) else { return }
+            spaces.insert(spaces.remove(at: s), at: min(max(index, 0), spaces.count))
+        case .moveTab(let tab, let index):
+            guard let (s, t) = indices(of: tab) else { return }
+            spaces[s].tabs.insert(spaces[s].tabs.remove(at: t), at: min(max(index, 0), spaces[s].tabs.count))
         case .setRatio(let tab, let path, let ratio):
             guard let (s, t) = indices(of: tab) else { return }
             spaces[s].tabs[t].root = spaces[s].tabs[t].root.settingRatio(min(max(ratio, 0.1), 0.9), at: path[...])
