@@ -1,4 +1,4 @@
-Herding Ghosts includes code from Ghostty (https://github.com/ghostty-org/ghostty), vendored at vendor/ghostty and partly ported to Swift in HerdingGhosts/Terminal/.
+Martty includes code from Ghostty (https://github.com/ghostty-org/ghostty), vendored at vendor/ghostty and partly ported to Swift in Martty/Terminal/.
 
 Ghostty's license:
 
@@ -25,7 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Herding Ghosts uses TOMLKit 0.6.0 (https://github.com/LebJe/TOMLKit) as a Swift package dependency.
+Martty uses TOMLKit 0.6.0 (https://github.com/LebJe/TOMLKit) as a Swift package dependency.
 
 TOMLKit's license:
 

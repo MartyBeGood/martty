@@ -1,0 +1,237 @@
+import AppKit
+import MarttyCore
+import SwiftUI
+
+@main
+struct MarttyApp: App {
+    @State private var model = AppModel()
+
+    init() {
+        // Window tabs would claim cmd+t and cmd+shift+[ / ].
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
+    var body: some Scene {
+        Window("Martty", id: "main") {
+            MainWindow(model: model)
+        }
+        .defaultSize(width: 1200, height: 800)
+        // The sidebar material shows through the titlebar; MainWindow draws the title.
+        .windowStyle(.hiddenTitleBar)
+        .commands { AppCommands(model: model) }
+    }
+}
+
+/// The running app: hc, the libghostty runtime, the workspace controller, and the UI state around them.
+@MainActor
+@Observable
+final class AppModel {
+    enum Startup {
+        case starting
+        case failed(String)
+        case running(WorkspaceController, SurfaceCache)
+    }
+
+    enum Rename: Equatable {
+        case space(SpaceID)
+        case tab(TabID)
+    }
+
+    enum Close: Equatable {
+        case pane(String)
+        case space(SpaceID)
+    }
+
+    struct Problem: Identifiable {
+        let id: String
+        let message: String
+        let dismiss: () -> Void
+    }
+
+    private(set) var startup = Startup.starting
+    private(set) var config = AppConfig.defaults
+    var sidebarVisible = true
+    var changesVisible = false
+    /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
+    var renaming: Rename?
+    /// While the command palette is open app shortcuts are off, as while renaming.
+    var paletteOpen = false
+    var closing: Close?
+    @ObservationIgnored private var notifier: Notifier?
+    @ObservationIgnored private var watcher: ConfigWatcher?
+    @ObservationIgnored private var runtime: GhosttyRuntime?
+    @ObservationIgnored private var configDirectory = URL(filePath: "/")
+    /// config.toml's last error; the last good config stays in force meanwhile.
+    private var configProblem: String?
+    /// libghostty's diagnostics for terminal.conf.
+    private var terminalProblem: String?
+    /// `SessionState.failed`, until the session connects.
+    private var sessionProblem: String?
+
+    var problems: [Problem] {
+        var problems: [Problem] = []
+        if let configProblem {
+            problems.append(Problem(id: "config", message: configProblem) { [weak self] in self?.configProblem = nil })
+        }
+        if let terminalProblem {
+            problems.append(Problem(id: "terminal", message: terminalProblem) { [weak self] in self?.terminalProblem = nil })
+        }
+        if let sessionProblem {
+            problems.append(Problem(id: "session", message: sessionProblem) { [weak self] in self?.sessionProblem = nil })
+        }
+        if let controller, let problem = controller.problem {
+            problems.append(Problem(id: "workspace", message: problem) { controller.dismissProblem() })
+        }
+        return problems
+    }
+
+    var controller: WorkspaceController? {
+        if case .running(let controller, _) = startup { controller } else { nil }
+    }
+
+    func start() async {
+        // Hosted unit tests launch the app; they must not start hc.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, case .starting = startup else { return }
+        let env = ProcessInfo.processInfo.environment
+        let hc = await Task.detached {
+            HcLocator.resolve(env: env, loginShellLookup: { loginShellLookup(env: env) }, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+        }.value
+        guard let hc else {
+            startup = .failed("hc was not found. Set HC_PATH to its path, or make it findable by your login shell: $SHELL -lc 'command -v hc'.")
+            return
+        }
+        do {
+            _ = try AttachCommand.make(hcPath: hc, address: "t1")
+            let home = NSHomeDirectory()
+            configDirectory = ConfigPaths.directory(env: env, home: home)
+            loadAppConfig()
+            let runtime = try GhosttyRuntime(configFiles: terminalConfigFiles())
+            self.runtime = runtime
+            terminalProblem = diagnosticsProblem(runtime.diagnostics)
+            let session = HcSession(hcPath: hc)
+            let controller = WorkspaceController(
+                session: session, config: config, home: home,
+                isRepoRoot: { FileManager.default.fileExists(atPath: $0 + "/.git") }
+            )
+            let cache = SurfaceCache(runtime: runtime, hcPath: hc, controller: controller) { [weak self] event in
+                guard let self else { return false }
+                return KeyRouter.match(event, keys: self.config.keys) != nil
+            }
+            let notifier = Notifier(controller: controller) { [weak self] in self?.config.notifications ?? false }
+            controller.onStatusChange = { notifier.statusChanged($0, from: $1) }
+            self.notifier = notifier
+            startup = .running(controller, cache)
+            Task { await controller.run() }
+            Task {
+                for await address in controller.reattachRequests { cache.restart(address) }
+            }
+            Task {
+                for await state in session.states {
+                    switch state {
+                    case .failed(let message): sessionProblem = message
+                    case .connected: sessionProblem = nil
+                    case .connecting: break
+                    }
+                }
+            }
+            watcher = ConfigWatcher(directory: configDirectory) { [weak self] in self?.reloadConfig() }
+        } catch {
+            startup = .failed("Could not start: \(error)")
+        }
+    }
+
+    /// The single dispatch path for app actions (menus, and surfaces through the menus).
+    func trigger(_ action: Action) {
+        guard let controller else { return }
+        let layout = controller.layout
+        switch action {
+        case .toggleSidebar:
+            sidebarVisible.toggle()
+        case .toggleChanges:
+            changesVisible.toggle()
+        case .renameTab:
+            renaming = layout.focusedTab.map { .tab($0.id) }
+        case .renameSpace:
+            renaming = layout.focusedSpace.map { .space($0) }
+        case .commandPalette:
+            paletteOpen.toggle()
+        case .closePane:
+            guard let terminal = layout.focusedTab?.focusedTerminal else { return }
+            if controller.needsCloseConfirmation(terminal: terminal) {
+                closing = .pane(terminal)
+            } else {
+                Task { await controller.perform(.closePane) }
+            }
+        case .closeSpace:
+            closing = layout.focusedSpace.map { .space($0) }
+        default:
+            Task { await controller.perform(action) }
+        }
+    }
+
+    /// Reads both config files again: config.toml into the app and the controller, terminal.conf into libghostty and every surface.
+    private func reloadConfig() {
+        loadAppConfig()
+        controller?.apply(config: config)
+        guard let runtime else { return }
+        do {
+            runtime.reload(configFiles: try terminalConfigFiles())
+            terminalProblem = diagnosticsProblem(runtime.diagnostics)
+        } catch {
+            terminalProblem = "Could not write the terminal config files: \(error)"
+        }
+    }
+
+    /// config.toml, or the defaults when it doesn't exist; on an error the previous config stays and `configProblem` names file and line.
+    private func loadAppConfig() {
+        let file = configDirectory.appending(path: "config.toml")
+        let shownPath = (file.path as NSString).abbreviatingWithTildeInPath
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            config = .defaults
+            configProblem = nil
+            return
+        }
+        do {
+            config = try AppConfig.parse(String(contentsOf: file, encoding: .utf8), file: shownPath)
+            configProblem = nil
+        } catch let error as ConfigError {
+            configProblem = "\(error.file)\(error.line.map { ":\($0)" } ?? ""): \(error.message)"
+        } catch {
+            configProblem = "\(shownPath): \(error.localizedDescription)"
+        }
+    }
+
+    private func terminalConfigFiles() throws -> [URL] {
+        try TerminalConfig.files(userConfig: configDirectory.appending(path: "terminal.conf"), support: ConfigPaths.support())
+    }
+
+    private func diagnosticsProblem(_ diagnostics: [String]) -> String? {
+        diagnostics.isEmpty ? nil : "terminal.conf: " + diagnostics.joined(separator: "\n")
+    }
+
+    /// Runs a palette entry after closing the palette.
+    func perform(_ item: PaletteItem) {
+        paletteOpen = false
+        guard let controller else { return }
+        switch item.target {
+        case .action(let action): trigger(action)
+        case .space(let space): controller.focus(space: space)
+        case .tab(let tab): controller.focus(tab: tab)
+        case .terminal(let terminal): Task { await controller.open(terminal: terminal) }
+        }
+    }
+}
+
+/// `$SHELL -lc 'command -v hc'`: GUI apps don't get the shell's PATH.
+private func loginShellLookup(env: [String: String]) -> String? {
+    let process = Process()
+    process.executableURL = URL(filePath: env["SHELL"] ?? "/bin/zsh")
+    process.arguments = ["-lc", "command -v hc"]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return nil }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+}

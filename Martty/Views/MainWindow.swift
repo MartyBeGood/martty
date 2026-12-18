@@ -1,0 +1,212 @@
+import MarttyCore
+import SwiftUI
+
+struct MainWindow: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            switch model.startup {
+            case .starting:
+                ProgressView()
+            case .failed(let message):
+                Text(message)
+                    .textSelection(.enabled)
+                    .padding()
+            case .running(let controller, let cache):
+                WorkspaceView(model: model, controller: controller, cache: cache)
+            }
+        }
+        .frame(minWidth: 600, minHeight: 400)
+        .task { await model.start() }
+    }
+}
+
+private struct WorkspaceView: View {
+    @Bindable var model: AppModel
+    let controller: WorkspaceController
+    let cache: SurfaceCache
+    @State private var sidebarWidth: Double
+    @SceneStorage("changesWidth") private var changesWidth = 360.0
+    /// The panel's width when a divider drag began.
+    @State private var changesDragStart: Double?
+
+    init(model: AppModel, controller: WorkspaceController, cache: SurfaceCache) {
+        self.model = model
+        self.controller = controller
+        self.cache = cache
+        _sidebarWidth = State(initialValue: model.config.sidebarWidth)
+    }
+
+    private var focusedSpace: Space? {
+        controller.layout.spaces.first { $0.id == controller.layout.focusedSpace }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if model.sidebarVisible {
+                SidebarView(model: model, controller: controller)
+                    .frame(width: sidebarWidth)
+                Divider()
+                    .frame(width: 1)
+                    .overlay {
+                        Color.clear
+                            .frame(width: 6)
+                            .contentShape(Rectangle())
+                            .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+                            .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
+                                sidebarWidth = min(max(value.location.x, 160), 480)
+                            })
+                    }
+            }
+            VStack(spacing: 0) {
+                // The titlebar strip shows the material behind the window.
+                Spacer().frame(height: titlebarHeight)
+                VStack(spacing: 0) {
+                    if case let problems = model.problems, !problems.isEmpty {
+                        ProblemBanner(problems: problems)
+                        Divider()
+                    }
+                    HStack(spacing: 0) {
+                        if let tab = controller.layout.focusedTab {
+                            SplitView(node: tab.root, path: [], tab: tab, controller: controller, cache: cache)
+                        } else {
+                            ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
+                        }
+                        if model.changesVisible {
+                            Divider()
+                                .frame(width: 1)
+                                .overlay {
+                                    Color.clear
+                                        .frame(width: 6)
+                                        .contentShape(Rectangle())
+                                        .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+                                        .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
+                                            let start = changesDragStart ?? changesWidth
+                                            changesDragStart = start
+                                            changesWidth = min(max(start - value.translation.width, 200), 700)
+                                        }.onEnded { _ in changesDragStart = nil })
+                                }
+                            ChangesPanel(controller: controller)
+                                .frame(width: changesWidth)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Not into the safe area, which the strip lies in.
+                .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: [])
+            }
+        }
+        .background {
+            SidebarMaterial()
+        }
+        .overlay(alignment: .top) {
+            CentredTitle(title: title)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .overlay(alignment: .top) {
+            if model.paletteOpen {
+                CommandPaletteView(model: model, controller: controller)
+                    .padding(.top, 60)
+            }
+        }
+        .navigationTitle(title)
+        .onChange(of: model.config.sidebarWidth) { _, width in sidebarWidth = width }
+        .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
+            // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
+            guard !editing, let terminal = controller.layout.focusedTab?.focusedTerminal else { return }
+            let surface = cache.surface(for: terminal)
+            surface.window?.makeFirstResponder(surface)
+        }
+        .onChange(of: focusedSpace.map { Set($0.tabs.flatMap(\.root.terminals)) } ?? [], initial: true) { _, shown in
+            cache.retain(only: shown)
+        }
+        .confirmationDialog(closeTitle, isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }), titleVisibility: .visible) {
+            Button(closeButton, role: .destructive) {
+                switch model.closing {
+                case .pane: Task { await controller.perform(.closePane) }
+                case .space(let id): Task { await controller.closeSpace(id) }
+                case nil: break
+                }
+                model.closing = nil
+            }
+        } message: {
+            Text(closeMessage)
+        }
+    }
+
+    private var title: String {
+        guard let space = focusedSpace, let section = controller.sidebarSections.first(where: { $0.space == space.id }) else { return "Martty" }
+        guard let row = section.rows.first(where: \.isFocused) else { return section.title }
+        return "\(section.title) / \(row.title)"
+    }
+
+    private var closeTitle: String {
+        switch model.closing {
+        case .pane(let terminal):
+            let title = controller.store.terminals[terminal]?.title ?? ""
+            return "Close \(title.isEmpty ? terminal : title)?"
+        case .space(let id):
+            let name = controller.sidebarSections.first { $0.space == id }?.title ?? ""
+            return "Close Space \(name)?"
+        case nil:
+            return ""
+        }
+    }
+
+    private var closeMessage: String {
+        switch model.closing {
+        case .pane(let terminal):
+            "It is \(controller.store.terminals[terminal]?.status?.state ?? "running"); closing ends its program."
+        case .space:
+            "This ends every program in it."
+        case nil:
+            ""
+        }
+    }
+
+    private var closeButton: String {
+        if case .space = model.closing { "Close Space" } else { "Close Pane" }
+    }
+}
+
+/// The sidebar's status glyph for an Agent.
+struct StatusGlyph: View {
+    let status: AgentStatus?
+
+    var body: some View {
+        switch status {
+        case .working:
+            ProgressView().controlSize(.mini)
+        case .blocked:
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case .done:
+            Image(systemName: "checkmark.circle").foregroundStyle(.green)
+        case .error:
+            Image(systemName: "xmark.octagon").foregroundStyle(.red)
+        case .idle, nil:
+            EmptyView()
+        }
+    }
+}
+
+/// An inline name editor: Return saves, Escape cancels.
+struct RenameField: View {
+    let initial: String
+    let commit: (String) -> Void
+    let cancel: () -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Name", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onSubmit { commit(text) }
+            .onExitCommand(perform: cancel)
+            .onAppear {
+                text = initial
+                focused = true
+            }
+    }
+}

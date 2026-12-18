@@ -1,0 +1,385 @@
+import Foundation
+import Observation
+
+/// The app's state and every workspace action: the layout, the terminals, the Machines, and the hc requests behind each change.
+@MainActor
+@Observable
+public final class WorkspaceController {
+    public static let docName = "martty.layout"
+
+    public private(set) var layout = Layout()
+    public private(set) var store = TerminalStore()
+    public private(set) var config: AppConfig
+    public private(set) var machines: [Machine] = []
+    public private(set) var problem: String?
+    /// Panes whose `hc attach` exited twice in one live period: they show a Reattach button.
+    public private(set) var attachFailed: Set<String> = []
+    /// Called with a Terminal's new facts and its previous status word.
+    public var onStatusChange: ((TerminalInfo, _ from: String?) -> Void)?
+    /// Terminals whose Pane should attach again.
+    public let reattachRequests: AsyncStream<String>
+
+    public var sidebarSections: [SidebarSection] {
+        sidebar(layout: layout, store: store, machines: machines, home: home, isRepoRoot: isRepoRoot)
+    }
+
+    /// The groups above the Space sections: Pinned and Agents.
+    public var sidebarGroups: [SidebarSection] {
+        MarttyCore.sidebarGroups(layout: layout, store: store, sections: sidebarSections)
+    }
+
+    /// The focused Pane's directory (foreground, else starting) on its Terminal's Machine; nil without a focused Pane or a directory.
+    public var changesTarget: ChangesTarget? {
+        guard let terminal = layout.focusedTab?.focusedTerminal, let info = store.terminals[terminal],
+              let directory = info.foregroundCwd ?? info.cwd
+        else { return nil }
+        let connected = info.machine.map { name in machines.contains { $0.name == name && $0.state == "connected" } } ?? true
+        return ChangesTarget(machine: info.machine, directory: directory, connected: connected)
+    }
+
+    /// Changes when the changes panel should refresh: a new target, or a status change in the focused Tab.
+    public var changesTrigger: ChangesTrigger {
+        ChangesTrigger(target: changesTarget, statuses: layout.focusedTab?.root.terminals.map { store.terminals[$0]?.status?.state } ?? [])
+    }
+
+    @ObservationIgnored private let reattachContinuation: AsyncStream<String>.Continuation
+    @ObservationIgnored private let session: any SessionSource
+    @ObservationIgnored private let home: String
+    @ObservationIgnored private let isRepoRoot: (String) -> Bool
+    /// The current session pair's API, for the changes panel's git queries.
+    @ObservationIgnored public private(set) var api: HcAPI?
+    @ObservationIgnored private var saver: LayoutSaver?
+    /// What `problem` is about, so the next success of that kind clears it.
+    @ObservationIgnored private var problemKind: ProblemKind?
+    /// Terminals already reattached automatically in their current live period.
+    @ObservationIgnored private var reattached: Set<String> = []
+
+    public init(session: any SessionSource, config: AppConfig, home: String, isRepoRoot: @escaping (String) -> Bool) {
+        self.session = session
+        self.config = config
+        self.home = home
+        self.isRepoRoot = isRepoRoot
+        (reattachRequests, reattachContinuation) = AsyncStream.makeStream()
+    }
+
+    /// Runs session pairs one after another until cancelled.
+    public func run() async {
+        while !Task.isCancelled {
+            guard let (api, feed) = try? await session.next() else { return }
+            await run(api: api, feed: feed)
+        }
+    }
+
+    private func run(api: HcAPI, feed: AsyncThrowingStream<FeedMessage, Error>) async {
+        self.api = api
+        let saver = LayoutSaver(api: api, name: Self.docName)
+        saver.onReload = { [weak self] in self?.layout = $0 }
+        saver.onProblem = { [weak self] in self?.report(.layout, $0) }
+        saver.onSaved = { [weak self] in self?.resolve(.layout) }
+        do {
+            layout = try await saver.load()
+            self.saver = saver
+            resolve(.connection, .layout)
+        } catch {
+            report(.layout, "The layout could not be read: \(error)")
+        }
+        let refresher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                await self?.refreshMachines()
+            }
+        }
+        defer {
+            refresher.cancel()
+            self.api = nil
+            self.saver = nil
+        }
+        do {
+            for try await message in feed {
+                await handle(message)
+            }
+        } catch {}
+    }
+
+    private func handle(_ message: FeedMessage) async {
+        for change in store.apply(message) {
+            switch change {
+            case .resynced:
+                reattached = []
+                machines = (try? await api?.machines()) ?? machines
+                await prune(Set([nil] + machines.filter { $0.state == "connected" }.map(\.name)))
+            case .finished(let terminal), .removed(let terminal):
+                attachFailed.remove(terminal)
+                reattached.remove(terminal)
+                edit(.remove(terminal: terminal))
+            case .statusChanged(let terminal, let from, _):
+                if let info = store.terminals[terminal] { onStatusChange?(info, from) }
+            case .restarted(let terminal):
+                if attachFailed.remove(terminal) != nil {
+                    reattached.insert(terminal)
+                    reattachContinuation.yield(terminal)
+                } else {
+                    reattached.remove(terminal)
+                }
+            case .added, .updated, .lost:
+                break
+            }
+        }
+    }
+
+    /// Re-reads the Machines; one that became connected has its Panes pruned.
+    func refreshMachines() async {
+        guard let api, let fresh = try? await api.machines() else { return }
+        let wasConnected = Set(machines.filter { $0.state == "connected" }.map(\.name))
+        machines = fresh
+        let connected = Set(fresh.filter { $0.state == "connected" }.map(\.name)).subtracting(wasConnected)
+        if !connected.isEmpty { await prune(Set(connected.map { Optional($0) })) }
+    }
+
+    /// Removes the Panes of `machines` whose Terminal `terminal.list` doesn't return: the feed may not hold a Machine's terminals yet when it connects. Skipped when the list can't be read.
+    private func prune(_ machines: Set<String?>) async {
+        guard let listed = try? await api?.list() else { return }
+        edit(.prune(keeping: Set(listed.filter { $0.state == "live" }.map(\.address)), machines: machines))
+    }
+
+    /// Applies `edit` and queues it for saving.
+    private func edit(_ edit: LayoutEdit) {
+        let before = layout
+        layout.apply(edit)
+        if layout != before { saver?.record(edit) }
+    }
+
+    func waitUntilSaved() async {
+        await saver?.waitUntilIdle()
+    }
+
+    // MARK: Actions
+
+    /// Runs `action`; renames, the palette and the sidebar and changes panel toggles belong to the UI and do nothing here.
+    public func perform(_ action: Action) async {
+        let space = layout.spaces.first { $0.id == layout.focusedSpace }
+        let focused = layout.focusedTab?.focusedTerminal
+        switch action {
+        case .newSpace:
+            await newSpace(on: space?.machine)
+        case .newTab:
+            if let space { await newTab(in: space.id) } else { await newSpace(on: nil) }
+        case .splitRight:
+            await split(.horizontal)
+        case .splitDown:
+            await split(.vertical)
+        case .closePane:
+            if let focused { _ = await kill([focused]) }
+        case .detachPane:
+            if let focused { await detach(focused) }
+        case .closeSpace:
+            if let space { await closeSpace(space.id) }
+        case .nextTab, .prevTab:
+            guard let space, let index = space.tabs.firstIndex(where: { $0.id == space.focusedTab }) else { return }
+            let step = action == .nextTab ? 1 : -1
+            focus(tab: space.tabs[(index + step + space.tabs.count) % space.tabs.count].id)
+        case .nextSpace, .prevSpace:
+            guard let index = layout.spaces.firstIndex(where: { $0.id == layout.focusedSpace }) else { return }
+            let step = action == .nextSpace ? 1 : -1
+            focus(space: layout.spaces[(index + step + layout.spaces.count) % layout.spaces.count].id)
+        case .focusLeft, .focusRight, .focusUp, .focusDown:
+            let direction: Direction = switch action {
+            case .focusLeft: .left
+            case .focusRight: .right
+            case .focusUp: .up
+            default: .down
+            }
+            if let focused, let neighbor = layout.neighbor(of: focused, direction) { focus(terminal: neighbor) }
+        case .pinTab:
+            if let tab = layout.focusedTab { edit(.setPinned(tab: tab.id, pinned: !tab.pinned)) }
+        case .renameTab, .renameSpace, .commandPalette, .toggleSidebar, .toggleChanges:
+            break
+        }
+    }
+
+    public func newSpace(on machine: String?) async {
+        let space = SpaceID.random()
+        let tab = TabID.random()
+        guard let address = await run(on: machine, cwdFrom: layout.focusedTab?.focusedTerminal, space: space, tab: tab) else { return }
+        edit(.addSpace(id: space, machine: machine, tab: tab, terminal: address))
+    }
+
+    public func newTab(in spaceID: SpaceID) async {
+        guard let space = layout.spaces.first(where: { $0.id == spaceID }) else { return }
+        let tab = TabID.random()
+        let focused = space.tabs.first { $0.id == space.focusedTab }?.focusedTerminal
+        guard let address = await run(on: space.machine, cwdFrom: focused, space: spaceID, tab: tab) else { return }
+        edit(.addTab(space: spaceID, tab: tab, terminal: address))
+    }
+
+    private func split(_ axis: Axis) async {
+        guard let tab = layout.focusedTab, let space = layout.spaces.first(where: { $0.id == layout.focusedSpace }) else { return }
+        let target = tab.focusedTerminal
+        guard let address = await run(on: space.machine, cwdFrom: target, space: space.id, tab: tab.id) else { return }
+        edit(.split(target: target, axis: axis, newTerminal: address))
+    }
+
+    /// Starts `config.newTabCommand` labelled for its Pane, in `cwdFrom`'s directory when that Terminal is on `machine`. Sets `problem` and returns nil on failure.
+    private func run(on machine: String?, cwdFrom terminal: String?, space: SpaceID, tab: TabID) async -> String? {
+        guard let api else {
+            report(.connection, "Not connected to hc.")
+            return nil
+        }
+        let info = terminal.flatMap { store.terminals[$0] }
+        let cwd = info.flatMap { $0.machine == machine ? $0.foregroundCwd ?? $0.cwd : nil }
+        do {
+            let address = try await api.run(on: machine, argv: config.newTabCommand, cwd: cwd, labels: labels(space, tab))
+            resolve(.request)
+            return address
+        } catch {
+            report(.request, "Could not start a terminal: \(error)")
+            return nil
+        }
+    }
+
+    private func labels(_ space: SpaceID, _ tab: TabID) -> [String: String] {
+        ["martty.space": space.raw, "martty.tab": tab.raw]
+    }
+
+    /// Kills each Terminal; their finish events close the Panes.
+    private func kill(_ terminals: [String]) async -> Bool {
+        guard let api else {
+            report(.connection, "Not connected to hc.")
+            return false
+        }
+        var failed = false
+        for terminal in terminals {
+            do {
+                try await api.kill(terminal)
+            } catch {
+                report(.request, "Could not end \(terminal): \(error)")
+                failed = true
+            }
+        }
+        if !failed { resolve(.request) }
+        return !failed
+    }
+
+    private func detach(_ terminal: String) async {
+        guard await setLabels(terminal, ["martty.space": "", "martty.tab": ""]) else { return }
+        edit(.remove(terminal: terminal))
+    }
+
+    private func setLabels(_ terminal: String, _ labels: [String: String]) async -> Bool {
+        guard let api else {
+            report(.connection, "Not connected to hc.")
+            return false
+        }
+        do {
+            try await api.label(terminal, labels)
+            resolve(.request)
+            return true
+        } catch {
+            report(.request, "Could not label \(terminal): \(error)")
+            return false
+        }
+    }
+
+    /// Ends every program in the Space and removes it (the UI asks first).
+    public func closeSpace(_ id: SpaceID) async {
+        guard let space = layout.spaces.first(where: { $0.id == id }) else { return }
+        guard await kill(space.tabs.flatMap(\.root.terminals)) else { return }
+        edit(.removeSpace(id))
+    }
+
+    /// Shows `terminal`: focuses its Pane, else splits it into its placed ancestor's Tab, else opens it in a new Tab of a Space on its Machine (a new Space if none).
+    public func open(terminal: String) async {
+        if layout.locate(terminal: terminal) != nil {
+            focus(terminal: terminal)
+            return
+        }
+        let machine = terminal.firstIndex(of: "/").map { String(terminal[..<$0]) }
+        if let tabID = placedAncestorTab(of: terminal, layout: layout, store: store),
+           let space = layout.spaces.first(where: { $0.tabs.contains { $0.id == tabID } }),
+           let tab = space.tabs.first(where: { $0.id == tabID }) {
+            guard await setLabels(terminal, labels(space.id, tabID)) else { return }
+            edit(.split(target: tab.focusedTerminal, axis: .horizontal, newTerminal: terminal))
+            edit(.focusTerminal(terminal))
+        } else if let space = layout.spaces.first(where: { $0.machine == machine }) {
+            let tab = TabID.random()
+            guard await setLabels(terminal, labels(space.id, tab)) else { return }
+            edit(.addTab(space: space.id, tab: tab, terminal: terminal))
+        } else {
+            let space = SpaceID.random()
+            let tab = TabID.random()
+            guard await setLabels(terminal, labels(space, tab)) else { return }
+            edit(.addSpace(id: space, machine: machine, tab: tab, terminal: terminal))
+        }
+    }
+
+    public func focus(space: SpaceID) {
+        edit(.focusSpace(space))
+    }
+
+    public func focus(tab: TabID) {
+        edit(.focusTab(tab))
+    }
+
+    public func focus(terminal: String) {
+        edit(.focusTerminal(terminal))
+    }
+
+    public func setRatio(tab: TabID, path: [SplitStep], ratio: Double) {
+        edit(.setRatio(tab: tab, path: path, ratio: ratio))
+    }
+
+    public func rename(space: SpaceID, to name: String) async {
+        edit(.renameSpace(space, name))
+    }
+
+    public func rename(tab: TabID, to name: String) async {
+        edit(.renameTab(tab, name))
+    }
+
+    /// A Pane's `hc attach` exited. While its Terminal is live, the first exit in a live period reattaches and the next marks the Pane failed; otherwise the finish event closes it.
+    public func paneExited(terminal: String) {
+        guard store.terminals[terminal]?.state == "live" else { return }
+        if reattached.insert(terminal).inserted {
+            reattachContinuation.yield(terminal)
+        } else {
+            attachFailed.insert(terminal)
+        }
+    }
+
+    public func retryAttach(terminal: String) {
+        attachFailed.remove(terminal)
+        reattachContinuation.yield(terminal)
+    }
+
+    /// Closing ends a program that is busy or waiting for an answer.
+    public func needsCloseConfirmation(terminal: String) -> Bool {
+        ["working", "blocked"].contains(store.terminals[terminal]?.status?.state)
+    }
+
+    public func apply(config: AppConfig) {
+        self.config = config
+    }
+
+    public func dismissProblem() {
+        problem = nil
+        problemKind = nil
+    }
+
+    private enum ProblemKind {
+        /// No hc connection; cleared when a session pair loads the layout.
+        case connection
+        /// Reading or saving the layout doc; cleared when a session pair loads it or a later save succeeds.
+        case layout
+        /// A run, kill or label request; cleared by the next one that succeeds.
+        case request
+    }
+
+    private func report(_ kind: ProblemKind, _ message: String) {
+        problem = message
+        problemKind = kind
+    }
+
+    private func resolve(_ kinds: ProblemKind...) {
+        if let problemKind, kinds.contains(problemKind) { dismissProblem() }
+    }
+}

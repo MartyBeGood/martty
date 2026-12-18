@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds Herding Ghosts (and GhosttyKit when missing) and opens the app.
+# Builds Martty (and GhosttyKit when missing) and opens the app.
 set -euo pipefail
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 [[ -f Frameworks/GhosttyKit.xcframework/Info.plist ]] || script/build-ghostty
-xcodebuild -project HerdingGhosts.xcodeproj -scheme HerdingGhosts -configuration Debug -derivedDataPath build -quiet build
-open build/Build/Products/Debug/HerdingGhosts.app
+xcodebuild -project Martty.xcodeproj -scheme Martty -configuration Debug -derivedDataPath build -quiet build
+open build/Build/Products/Debug/Martty.app
