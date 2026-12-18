@@ -32,17 +32,18 @@ public enum Naming {
         return trimmed.isEmpty ? title : String(trimmed)
     }
 
-    /// A Terminal's own name for a row or title strip: its status title, else its title, else its command, else its address.
+    /// A Terminal's own name for a row or title strip: its status title, else its title, else its foreground program's name, else its command, else its address.
     public static func terminalRowTitle(_ info: TerminalInfo) -> String {
         if let title = info.status?.title, !title.isEmpty { return terminalTitle(title) }
         if let title = info.title, !title.isEmpty { return terminalTitle(title) }
+        if let name = info.foregroundName, !name.isEmpty { return name }
         return info.argv.isEmpty ? info.address : info.argv.joined(separator: " ")
     }
 
-    /// The directory a row shows after its title (`foregroundCwd ?? cwd`), with `~` for the local home; nil for an Agent, whose row shows its session title alone.
-    public static func rowDirectory(_ info: TerminalInfo, home: String) -> String? {
+    /// The directory a row shows after its title (`foregroundCwd ?? cwd`), with `~` for `home`, the home of the Terminal's Machine when known; nil for an Agent, whose row shows its session title alone.
+    public static func rowDirectory(_ info: TerminalInfo, home: String?) -> String? {
         guard info.status == nil, let path = info.foregroundCwd ?? info.cwd else { return nil }
-        guard info.machine == nil else { return path }
+        guard let home else { return path }
         if path == home { return "~" }
         return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }

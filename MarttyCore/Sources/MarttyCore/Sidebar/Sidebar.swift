@@ -130,7 +130,10 @@ public func placedAncestorTab(of terminal: String, layout: Layout, store: Termin
 }
 
 /// One section per Space in layout order, with its Tabs and their unplaced descendants, then "Unsorted" when any live Terminal has no placed ancestor.
-public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], home: String, isRepoRoot: (String) -> Bool) -> [SidebarSection] {
+/// `home` is the local Mac's; `machineHomes` has the other Machines' homes that are known.
+public func sidebar(
+    layout: Layout, store: TerminalStore, machines: [Machine], home: String, machineHomes: [String: String] = [:], isRepoRoot: (String) -> Bool
+) -> [SidebarSection] {
     let placed = layout.allTerminals
     // Address order is creation order: hc counts in base 36, so shorter comes first.
     let ordered = store.terminals.values.sorted { ($0.address.count, $0.address) < ($1.address.count, $1.address) }
@@ -142,6 +145,9 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
         store.terminals[address].flatMap { shownStatus($0, isChild: false) }
     }
     let viewed = viewedChild(layout: layout, store: store)
+    func directory(_ info: TerminalInfo) -> String? {
+        Naming.rowDirectory(info, home: info.machine.map { machineHomes[$0] } ?? home)
+    }
 
     var sections = layout.spaces.map { space in
         var rows: [SidebarRow] = []
@@ -155,7 +161,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
                 title: Naming.tabName(tab, terminals: store.terminals),
                 status: statuses.max { $0.urgency < $1.urgency }, depth: 0,
                 isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id && viewed == nil,
-                directory: store.terminals[tab.focusedTerminal].flatMap { Naming.rowDirectory($0, home: home) }
+                directory: store.terminals[tab.focusedTerminal].flatMap(directory)
             ))
             var visited = Set(tabTerminals)
             func descend(_ address: String, depth: Int) {
@@ -166,7 +172,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
                         rows.append(SidebarRow(
                             id: "child:\(child.address)", kind: .child(terminal: child.address, parentTab: tab.id),
                             title: Naming.terminalRowTitle(child), status: childStatus, depth: depth, isFocused: child.address == viewed,
-                            directory: Naming.rowDirectory(child, home: home)
+                            directory: directory(child)
                         ))
                     }
                     descend(child.address, depth: depth + 1)
@@ -195,7 +201,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
             rows.append(SidebarRow(
                 id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: Naming.terminalRowTitle(info),
                 status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false,
-                directory: Naming.rowDirectory(info, home: home)
+                directory: directory(info)
             ))
             for child in children[info.address] ?? [] where unsortedAddresses.contains(child.address) { add(child, depth: depth + 1) }
         }

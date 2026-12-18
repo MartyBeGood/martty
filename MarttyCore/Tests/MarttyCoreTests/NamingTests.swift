@@ -62,6 +62,9 @@ struct NamingTests {
         #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "zsh", status: "fix login")) == "fix login")
         #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "zsh", status: "")) == "zsh")
         #expect(Naming.tabName(tab, terminals: info(cwd: nil, title: "")) == "/bin/sh")
+        var shell = info(cwd: nil, title: "")
+        shell["t1"]?.foregroundName = "zsh"
+        #expect(Naming.tabName(tab, terminals: shell) == "zsh")
         #expect(Naming.tabName(tab, terminals: [:]) == "t1")
     }
 
@@ -93,7 +96,7 @@ struct NamingTests {
 
     // MARK: Row directory
 
-    private func directory(_ address: String = "t1", cwd: String?, foreground: String? = nil, status: String? = nil) -> String? {
+    private func directory(_ address: String = "t1", cwd: String?, foreground: String? = nil, status: String? = nil, home: String? = "/Users/me") -> String? {
         Naming.rowDirectory(info(address, cwd: cwd, foreground: foreground, status: status)[address]!, home: home)
     }
 
@@ -109,8 +112,9 @@ struct NamingTests {
         #expect(directory(cwd: "/Users/meg/src") == "/Users/meg/src")
     }
 
-    @Test func remoteRowDirectoryIsShownInFull() {
-        #expect(directory("devbox/t1", cwd: "/Users/me/src") == "/Users/me/src")
+    @Test func rowDirectoryWithoutAKnownHomeIsShownInFull() {
+        #expect(directory("devbox/t1", cwd: "/home/me/src", home: nil) == "/home/me/src")
+        #expect(directory("devbox/t1", cwd: "/home/me/src", home: "/home/me") == "~/src")
     }
 
     @Test func agentsShowNoRowDirectory() {

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MarttyCore
 
@@ -109,6 +110,68 @@ struct WorkspaceControllerTests {
         await harness.controller.refreshMachines()
         await harness.settle()
         #expect(harness.controller.layout.allTerminals == ["devbox/t1"])
+    }
+
+    @Test func connectedMachinesHomesShortenTheirRowDirectories() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        await harness.api.set(exec: WorkspaceController.homeCommand, ExecOutput(code: 0, stdout: Data("/home/me".utf8)))
+        let doc = layout(
+            .addSpace(id: s1, machine: "devbox", tab: b1, terminal: "devbox/t1"),
+            .addSpace(id: s2, machine: "test", tab: b2, terminal: "test/t1")
+        )
+        try await harness.start(
+            doc: doc, machines: [Machine(name: "devbox", state: "connected"), Machine(name: "test", state: "connecting")],
+            snapshot: [live("devbox/t1", cwd: "/home/me/src"), live("test/t1", cwd: "/home/me/src")]
+        )
+        let directories = { harness.controller.sidebarSections.flatMap(\.rows).map(\.directory) }
+        #expect(await eventually { directories() == ["~/src", "/home/me/src"] })
+        #expect(await harness.api.execCalls.map(\.on) == ["devbox"])
+
+        await harness.api.set(machines: [Machine(name: "devbox", state: "connected"), Machine(name: "test", state: "connected")])
+        await harness.controller.refreshMachines()
+        #expect(await eventually { directories() == ["~/src", "~/src"] })
+        #expect(await harness.api.execCalls.map(\.on) == ["devbox", "test"])
+    }
+
+    @Test func aSlowHomeLookupBlocksNothingAndIsNotRepeated() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        await harness.api.set(held: true)
+        await harness.api.set(exec: WorkspaceController.homeCommand, ExecOutput(code: 0, stdout: Data("/home/me/".utf8)))
+        let doc = layout(.addSpace(id: s1, machine: "devbox", tab: b1, terminal: "devbox/t1"))
+        try await harness.start(doc: doc, machines: [Machine(name: "devbox", state: "connected")], snapshot: [live("devbox/t1", cwd: "/home/me/src")])
+
+        await harness.send(.foreground(terminal: "devbox/t1", pid: 12, name: "nvim", cwd: "/home/me/src/app"))
+        #expect(harness.controller.store.terminals["devbox/t1"]?.foregroundName == "nvim")
+        await harness.controller.refreshMachines()
+        #expect(await harness.api.execCalls.count == 1)
+
+        await harness.api.set(held: false)
+        #expect(await eventually { harness.controller.machineHomes == ["devbox": "/home/me"] })
+        #expect(harness.controller.sidebarSections[0].rows[0].directory == "~/src/app")
+    }
+
+    @Test func aDisconnectedMachinesHomeIsForgotten() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        await harness.api.set(exec: WorkspaceController.homeCommand, ExecOutput(code: 0, stdout: Data("/home/me".utf8)))
+        try await harness.start(machines: [Machine(name: "devbox", state: "connected")], snapshot: [])
+        #expect(await eventually { harness.controller.machineHomes == ["devbox": "/home/me"] })
+
+        await harness.api.set(machines: [Machine(name: "devbox", state: "unreachable")])
+        await harness.controller.refreshMachines()
+        #expect(harness.controller.machineHomes.isEmpty)
+    }
+
+    @Test func aRootHomeIsNotUsed() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        await harness.api.set(exec: WorkspaceController.homeCommand, ExecOutput(code: 0, stdout: Data("/".utf8)))
+        try await harness.start(machines: [Machine(name: "devbox", state: "connected")], snapshot: [])
+        #expect(await eventually { await harness.api.execCalls.count == 1 })
+        await harness.settle()
+        #expect(harness.controller.machineHomes.isEmpty)
     }
 
     @Test func reconnectPruneTrustsTerminalListOverTheStore() async throws {

@@ -16,8 +16,8 @@ struct SidebarTests {
         return store
     }
 
-    private func sections(_ layout: Layout, _ store: TerminalStore, machines: [Machine] = []) -> [SidebarSection] {
-        sidebar(layout: layout, store: store, machines: machines, home: "/Users/me", isRepoRoot: { $0 == "/src/app" })
+    private func sections(_ layout: Layout, _ store: TerminalStore, machines: [Machine] = [], machineHomes: [String: String] = [:]) -> [SidebarSection] {
+        sidebar(layout: layout, store: store, machines: machines, home: "/Users/me", machineHomes: machineHomes, isRepoRoot: { $0 == "/src/app" })
     }
 
     private func groups(_ layout: Layout, _ store: TerminalStore) -> [SidebarSection] {
@@ -203,6 +203,16 @@ struct SidebarTests {
         let groups = groups(layout, store)
         #expect(groups[0].rows.map(\.directory) == ["~/src/app/lib", nil])
         #expect(groups[1].rows.allSatisfy { $0.directory == nil })
+    }
+
+    @Test func remoteRowsUseTheirMachinesHome() {
+        let layout = layout(
+            .addSpace(id: s1, machine: "devbox", tab: b1, terminal: "devbox/t1"),
+            .addSpace(id: s2, machine: "test", tab: b2, terminal: "test/t1")
+        )
+        let store = store(info("devbox/t1", cwd: "/home/me/src"), info("test/t1", cwd: "/home/me/src"))
+        let rows = sections(layout, store, machineHomes: ["devbox": "/home/me"]).flatMap(\.rows)
+        #expect(rows.map(\.directory) == ["~/src", "/home/me/src"])
     }
 
     // MARK: Pinned

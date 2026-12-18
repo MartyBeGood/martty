@@ -18,6 +18,8 @@ public final class WorkspaceController {
     public private(set) var store = TerminalStore()
     public private(set) var config: AppConfig
     public private(set) var machines: [Machine] = []
+    /// The home folder of each connected Machine that answered `homeCommand`, for shortening row directories.
+    public private(set) var machineHomes: [String: String] = [:]
     public private(set) var problem: String?
     /// Panes whose `hc attach` exited twice in one live period: they show a Reattach button.
     public private(set) var attachFailed: Set<String> = []
@@ -35,7 +37,7 @@ public final class WorkspaceController {
     public let reattachRequests: AsyncStream<String>
 
     public var sidebarSections: [SidebarSection] {
-        sidebar(layout: layout, store: store, machines: machines, home: home, isRepoRoot: isRepoRoot)
+        sidebar(layout: layout, store: store, machines: machines, home: home, machineHomes: machineHomes, isRepoRoot: isRepoRoot)
     }
 
     /// The groups above the Space sections: Pinned and Agents.
@@ -70,6 +72,8 @@ public final class WorkspaceController {
     /// Terminals already reattached automatically in their current live period.
     @ObservationIgnored private var reattached: Set<String> = []
     /// The turn of each Terminal's last `martty.seen` write attempt, kept after a failure so it isn't retried that turn.
+    /// Machines with a home request in flight.
+    @ObservationIgnored private var askingHome: Set<String> = []
     @ObservationIgnored private var attemptedSeen: [String: UInt64] = [:]
 
     public init(session: any SessionSource, config: AppConfig, home: String, isRepoRoot: @escaping (String) -> Bool) {
@@ -126,6 +130,7 @@ public final class WorkspaceController {
                 reattached = []
                 machines = (try? await api?.machines()) ?? machines
                 await prune(Set([nil] + machines.filter { $0.state == "connected" }.map(\.name)))
+                learnHomes()
             case .finished(let terminal), .removed(let terminal):
                 attachFailed.remove(terminal)
                 attemptedSeen[terminal] = nil
@@ -164,6 +169,28 @@ public final class WorkspaceController {
         machines = fresh
         let connected = Set(fresh.filter { $0.state == "connected" }.map(\.name)).subtracting(wasConnected)
         if !connected.isEmpty { await prune(Set(connected.map { Optional($0) })) }
+        learnHomes()
+    }
+
+    /// Prints a Machine's home folder.
+    static let homeCommand = ["sh", "-c", "printf %s \"$HOME\""]
+
+    /// Forgets the homes of Machines no longer connected, and asks each connected one without a known home for it, one request per Machine at a time. One that doesn't answer is asked again at the next refresh.
+    private func learnHomes() {
+        let connected = Set(machines.filter { $0.state == "connected" }.map(\.name))
+        machineHomes = machineHomes.filter { connected.contains($0.key) }
+        guard let api else { return }
+        for machine in connected where machineHomes[machine] == nil && askingHome.insert(machine).inserted {
+            Task { [weak self] in
+                let output = try? await api.exec(on: machine, argv: Self.homeCommand, cwd: nil)
+                guard let self else { return }
+                askingHome.remove(machine)
+                var home = output?.code == 0 ? output.flatMap { String(data: $0.stdout, encoding: .utf8) } ?? "" : ""
+                while home.count > 1 && home.hasSuffix("/") { home.removeLast() }
+                guard home.hasPrefix("/"), home != "/", machines.contains(where: { $0.name == machine && $0.state == "connected" }) else { return }
+                machineHomes[machine] = home
+            }
+        }
     }
 
     /// Removes the Panes of `machines` whose Terminal `terminal.list` doesn't return: the feed may not hold a Machine's terminals yet when it connects. Skipped when the list can't be read.
