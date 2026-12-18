@@ -42,12 +42,21 @@ struct CommandPaletteView: View {
                             .background(index == selection ? AnyShapeStyle(.selection) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 5))
                             .contentShape(Rectangle())
                             .onTapGesture { model.perform(item) }
-                            .id(index)
                         }
                     }
                     .padding(4)
                 }
-                .onChange(of: selection) { _, index in proxy.scrollTo(index) }
+                .onChange(of: selection) { _, index in
+                    if items.indices.contains(index) { proxy.scrollTo(items[index].id) }
+                }
+                .onChange(of: query) {
+                    selection = 0
+                    if let first = items.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+                // Sidebar changes (titles, closed Spaces) can shorten the results without a new query.
+                .onChange(of: items.map(\.id)) { _, ids in
+                    selection = min(selection, max(ids.count - 1, 0))
+                }
             }
             .frame(maxHeight: 320)
         }
@@ -57,7 +66,6 @@ struct CommandPaletteView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
         .shadow(radius: 20)
         .onAppear { focused = true }
-        .onChange(of: query) { selection = 0 }
         .onChange(of: focused) { _, isFocused in
             if !isFocused { model.paletteOpen = false }
         }
