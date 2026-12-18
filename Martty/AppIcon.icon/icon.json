@@ -1,0 +1,93 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "display-p3:0.13000,0.18000,0.29000,1.00000",
+      "display-p3:0.03000,0.04500,0.08500,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "07-cursor.svg",
+          "name": "07-cursor"
+        },
+        {
+          "glass": true,
+          "image-name": "06-prompt.svg",
+          "name": "06-prompt"
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "05-idle-pane.svg",
+          "name": "05-idle-pane",
+          "opacity": 0.35
+        },
+        {
+          "image-name": "04-divider.svg",
+          "name": "04-divider",
+          "opacity": 0.18
+        },
+        {
+          "glass": true,
+          "image-name": "03-row-active.svg",
+          "name": "03-row-active"
+        },
+        {
+          "image-name": "02-rows.svg",
+          "name": "02-rows",
+          "opacity": 0.45
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "linear-gradient": [
+              "display-p3:0.55000,0.62000,0.78000,1.00000",
+              "display-p3:0.20000,0.25000,0.38000,1.00000"
+            ]
+          },
+          "glass": true,
+          "image-name": "01-window.svg",
+          "name": "01-window",
+          "opacity": 0.55
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
