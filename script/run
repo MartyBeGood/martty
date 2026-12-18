@@ -6,4 +6,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 [[ -f Frameworks/GhosttyKit.xcframework/Info.plist ]] || script/build-ghostty
 xcodebuild -project Martty.xcodeproj -scheme Martty -configuration Debug -derivedDataPath build -quiet build
-open build/Build/Products/Debug/Martty.app
+app=build/Build/Products/Debug/Martty.app
+# Incremental builds leave the bundle's own date alone, and macOS keeps showing the icon it cached for that date (at the time of writing (2026-12-18), macOS 27.2).
+touch "$app"
+open "$app"
