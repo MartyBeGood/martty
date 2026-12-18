@@ -13,12 +13,12 @@ public enum AgentStatus: Sendable, Equatable {
         }
     }
 
-    /// Higher is more urgent: error > blocked > working > done > idle.
+    /// Higher is more urgent: error > blocked > done > working > idle.
     var urgency: Int {
         switch self {
         case .idle: 0
-        case .done: 1
-        case .working: 2
+        case .working: 1
+        case .done: 2
         case .blocked: 3
         case .error: 4
         }
@@ -53,6 +53,23 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
     public let isFocused: Bool
     /// Where an Agent row's Terminal lives ("Space › Tab" or "Unsorted"); nil for other rows.
     public var subtitle: String? = nil
+}
+
+/// Whether a Terminal is a Child: live, with a parent, and not placed in a Pane.
+public func isChild(_ address: String, layout: Layout, store: TerminalStore) -> Bool {
+    guard let info = store.terminals[address] else { return false }
+    return info.state == "live" && info.parent != nil && !layout.allTerminals.contains(address)
+}
+
+/// The status the sidebar shows for a Terminal. A Child's done reads as idle and its error as blocked.
+public func shownStatus(_ info: TerminalInfo, isChild: Bool) -> AgentStatus? {
+    let status = AgentStatus(info.status?.state)
+    guard isChild else { return status }
+    switch status {
+    case .done: return .idle
+    case .error: return .blocked
+    default: return status
+    }
 }
 
 /// The Tab of the nearest placed ancestor (following `parent`) of an unplaced Terminal.
@@ -96,7 +113,7 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
             func descend(_ address: String, depth: Int) {
                 for child in children[address] ?? [] where !placed.contains(child.address) && visited.insert(child.address).inserted {
                     if child.state == "live" {
-                        let childStatus = status(child.address)
+                        let childStatus = shownStatus(child, isChild: true)
                         if childStatus != nil { agents += 1 }
                         rows.append(SidebarRow(
                             id: "child:\(child.address)", kind: .child(terminal: child.address, parentTab: tab.id),
@@ -121,18 +138,27 @@ public func sidebar(layout: Layout, store: TerminalStore, machines: [Machine], h
         info.state == "live" && !placed.contains(info.address) && placedAncestorTab(of: info.address, layout: layout, store: store) == nil
     }
     if !unsorted.isEmpty {
+        let unsortedAddresses = Set(unsorted.map(\.address))
+        var rows: [SidebarRow] = []
+        var visited: Set<String> = []
+        func add(_ info: TerminalInfo, depth: Int) {
+            guard visited.insert(info.address).inserted else { return }
+            rows.append(SidebarRow(
+                id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: title(info),
+                status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false
+            ))
+            for child in children[info.address] ?? [] where unsortedAddresses.contains(child.address) { add(child, depth: depth + 1) }
+        }
+        for info in unsorted where !(info.parent.map(unsortedAddresses.contains) ?? false) { add(info, depth: 0) }
         sections.append(SidebarSection(
             id: "unsorted", space: nil, title: "Unsorted", machine: nil, isDisconnected: false, isUnsorted: true,
-            rows: unsorted.map { info in
-                SidebarRow(id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: title(info), status: status(info.address), depth: 0, isFocused: false)
-            },
-            agentCount: unsorted.count { status($0.address) != nil }
+            rows: rows, agentCount: rows.count { $0.status != nil }
         ))
     }
     return sections
 }
 
-/// The groups above the Space sections. "Pinned" (when any Tab is pinned) has one row per pinned Tab in layout order titled "Space › Tab", with the status and focus of the Tab's row in `sections`. "Agents" (when any live Terminal reports error, blocked, working or done) has one row per such Terminal, most urgent first and otherwise in sidebar order: per Tab its Panes, then its children, then Unsorted.
+/// The groups above the Space sections. "Pinned" (when any Tab is pinned) has one row per pinned Tab in layout order titled "Space › Tab", with the status and focus of the Tab's row in `sections`. "Agents" (when any live Terminal shows error, blocked, working or done) has one row per such Terminal, most urgent first and otherwise in sidebar order: per Tab its Panes, then its children, then Unsorted.
 public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [SidebarSection]) -> [SidebarSection] {
     var groups: [SidebarSection] = []
     var pinned: [SidebarRow] = []
@@ -167,7 +193,7 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
 
     let agents = shown.enumerated().compactMap { index, entry -> (row: SidebarRow, index: Int)? in
         guard let info = store.terminals[entry.terminal], info.state == "live",
-              let status = AgentStatus(info.status?.state), status != .idle
+              let status = shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), status != .idle
         else { return nil }
         let row = SidebarRow(
             id: "agent:\(info.address)", kind: .agent(terminal: info.address), title: title(info),

@@ -59,6 +59,39 @@ struct SidebarTests {
         #expect(withError[0].rows[0].status == .error)
     }
 
+    @Test func tabRowPrefersDoneOverWorking() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2")
+        )
+        let result = sections(layout, store(info("t1", status: "working"), info("t2", status: "done")))
+        #expect(result[0].rows[0].status == .done)
+    }
+
+    @Test func childDoneShowsIdleAndLeavesAgents() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let store = store(info("t1", status: "done"), info("t2", parent: "t1", status: "done"))
+        #expect(sections(layout, store)[0].rows.map(\.status) == [.done, .idle])
+        #expect(groups(layout, store)[0].rows.map(\.kind) == [.agent(terminal: "t1")])
+        #expect(isChild("t2", layout: layout, store: store))
+        #expect(!isChild("t1", layout: layout, store: store))
+    }
+
+    @Test func childErrorShowsBlocked() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let store = store(info("t1"), info("t2", parent: "t1", status: "error"))
+        #expect(sections(layout, store)[0].rows.map(\.status) == [nil, .blocked])
+        #expect(groups(layout, store)[0].rows.map(\.status) == [.blocked])
+    }
+
+    @Test func unsortedChildrenNestUnderUnsortedParent() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let result = sections(layout, store(info("t1"), info("u2", parent: "u1", status: "done"), info("u1")))
+        #expect(result[1].rows.map(\.kind) == [.unsorted(terminal: "u1"), .unsorted(terminal: "u2")])
+        #expect(result[1].rows.map(\.depth) == [0, 1])
+        #expect(result[1].rows.map(\.status) == [nil, .idle])
+    }
+
     @Test func unplacedDescendantsNestUnderTheirAncestorsTab() {
         let layout = layout(
             .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
@@ -200,6 +233,12 @@ struct SidebarTests {
         return (layout, store)
     }
 
+    @Test func agentsOrderErrorBlockedDoneWorking() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let store = store(info("t1", status: "working"), info("t2", status: "done"), info("t3", status: "blocked"), info("t4", status: "error"))
+        #expect(groups(layout, store)[0].rows.map(\.status) == [.error, .blocked, .done, .working])
+    }
+
     @Test func agentsAreOrderedByStatusThenSidebarOrder() {
         let (layout, store) = agentsFixture()
         let result = groups(layout, store)
@@ -208,11 +247,11 @@ struct SidebarTests {
         #expect(agents.title == "Agents")
         #expect(agents.space == nil)
         #expect(agents.machine == nil)
-        #expect(agents.rows.map(\.kind) == ["t7", "t5", "t3", "t2", "t1", "t6"].map { .agent(terminal: $0) })
-        #expect(agents.rows.map(\.id) == ["agent:t7", "agent:t5", "agent:t3", "agent:t2", "agent:t1", "agent:t6"])
-        #expect(agents.rows.map(\.status) == [.error, .blocked, .blocked, .working, .done, .done])
+        #expect(agents.rows.map(\.kind) == ["t7", "t5", "t3", "t1", "t6", "t2"].map { .agent(terminal: $0) })
+        #expect(agents.rows.map(\.id) == ["agent:t7", "agent:t5", "agent:t3", "agent:t1", "agent:t6", "agent:t2"])
+        #expect(agents.rows.map(\.status) == [.error, .blocked, .blocked, .done, .done, .working])
         #expect(agents.rows.map(\.title) == ["Fixing", "Claude Code", "/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"])
-        #expect(agents.rows.map(\.subtitle) == ["Unsorted", "app › 1", "app › tests", "app › 1", "app › 1", "Unsorted"])
+        #expect(agents.rows.map(\.subtitle) == ["Unsorted", "app › 1", "app › tests", "app › 1", "Unsorted", "app › 1"])
         #expect(agents.rows.allSatisfy { $0.depth == 0 && !$0.isFocused })
         #expect(agents.agentCount == 6)
     }
