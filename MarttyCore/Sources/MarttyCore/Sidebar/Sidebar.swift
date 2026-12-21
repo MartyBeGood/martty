@@ -270,3 +270,29 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
     }
     return groups
 }
+
+extension SidebarRow {
+    /// Whether the row shows the focus: its own `isFocused`, or for an Agent row, whether its Terminal is the visible one.
+    public func showsFocus(visibleTerminal: String?) -> Bool {
+        if case .agent(let terminal) = kind { return terminal == visibleTerminal }
+        return isFocused
+    }
+
+    /// The Terminal an Unsorted row, or an Agent row whose Terminal is Unsorted, would open; nil for any other row.
+    public func unsortedTerminal(in sections: [SidebarSection]) -> String? {
+        switch kind {
+        case .unsorted(let terminal):
+            return terminal
+        case .agent(let terminal):
+            return sections.contains { $0.rows.contains { $0.id == "unsorted:\(terminal)" } } ? terminal : nil
+        default:
+            return nil
+        }
+    }
+}
+
+/// The sidebar's selected row id: `chosen` while a row with that id exists, else the Space section's focused row, else nil.
+public func sidebarSelection(chosen: String?, groups: [SidebarSection], sections: [SidebarSection]) -> String? {
+    if let chosen, (groups + sections).contains(where: { $0.rows.contains { $0.id == chosen } }) { return chosen }
+    return sections.lazy.flatMap(\.rows).first(where: \.isFocused)?.id
+}

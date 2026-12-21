@@ -370,4 +370,60 @@ struct SidebarTests {
         named.argv = []
         #expect(Naming.terminalRowTitle(named) == "t1")
     }
+
+    @Test func selectionFallsBackToTheSpaceSectionsFocusedRow() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .setPinned(tab: b2, pinned: true)
+        )
+        let store = store(info("t1"), info("t2"))
+        let sections = sections(layout, store)
+        let groups = sidebarGroups(layout: layout, store: store, sections: sections)
+        #expect(sidebarSelection(chosen: nil, groups: groups, sections: sections) == "tab:\(b2.raw)")
+    }
+
+    @Test func chosenRowIsSelectedWhileItExists() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .addTab(space: s1, tab: b2, terminal: "t2"),
+            .setPinned(tab: b2, pinned: true)
+        )
+        let store = store(info("t1"), info("t2"))
+        let sections = sections(layout, store)
+        let groups = sidebarGroups(layout: layout, store: store, sections: sections)
+        #expect(sidebarSelection(chosen: "pinned:\(b2.raw)", groups: groups, sections: sections) == "pinned:\(b2.raw)")
+        #expect(sidebarSelection(chosen: "tab:gone", groups: groups, sections: sections) == "tab:\(b2.raw)")
+    }
+
+    @Test func agentRowShowsFocusWhenItsTerminalIsVisible() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .setPinned(tab: b1, pinned: true)
+        )
+        let store = store(info("t1", status: "blocked"))
+        let sections = sections(layout, store)
+        let groups = sidebarGroups(layout: layout, store: store, sections: sections)
+        let agent = groups[1].rows[0]
+        #expect(agent.id == "agent:t1")
+        #expect(agent.showsFocus(visibleTerminal: "t1"))
+        #expect(!agent.showsFocus(visibleTerminal: "t2"))
+        for row in [groups[0].rows[0], sections[0].rows[0]] {
+            #expect(row.showsFocus(visibleTerminal: "t1"))
+            #expect(row.showsFocus(visibleTerminal: "t2"))
+        }
+    }
+
+    @Test func unsortedTerminalNamesUnsortedAndUnsortedAgentRows() {
+        let layout = layout(.addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"))
+        let store = store(info("t1", status: "working"), info("t9", status: "working"))
+        let sections = sections(layout, store)
+        let agents = sidebarGroups(layout: layout, store: store, sections: sections)[0].rows
+        let unsorted = sections[1].rows[0]
+        #expect(unsorted.id == "unsorted:t9")
+        #expect(unsorted.unsortedTerminal(in: sections) == "t9")
+        #expect(agents.first { $0.id == "agent:t9" }?.unsortedTerminal(in: sections) == "t9")
+        #expect(agents.first { $0.id == "agent:t1" }?.unsortedTerminal(in: sections) == nil)
+        #expect(sections[0].rows[0].unsortedTerminal(in: sections) == nil)
+    }
 }
