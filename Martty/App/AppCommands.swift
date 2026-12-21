@@ -18,7 +18,7 @@ struct AppCommands: Commands {
         CommandMenu("Pane") {
             items([.splitRight, .splitDown, .focusLeft, .focusRight, .focusUp, .focusDown, .detachPane, .closePane])
         }
-        CommandGroup(before: .sidebar) {
+        CommandGroup(replacing: .sidebar) {
             items([.commandPalette, .toggleSidebar, .toggleChanges])
         }
     }

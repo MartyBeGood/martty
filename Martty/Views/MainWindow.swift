@@ -26,91 +26,54 @@ private struct WorkspaceView: View {
     @Bindable var model: AppModel
     let controller: WorkspaceController
     let cache: SurfaceCache
-    @State private var sidebarWidth: Double
-    /// The sidebar's width when a divider drag began.
-    @State private var sidebarDragStart: Double?
-    @SceneStorage("changesWidth") private var changesWidth = 360.0
-    /// The panel's width when a divider drag began.
-    @State private var changesDragStart: Double?
-
-    init(model: AppModel, controller: WorkspaceController, cache: SurfaceCache) {
-        self.model = model
-        self.controller = controller
-        self.cache = cache
-        _sidebarWidth = State(initialValue: model.config.sidebarWidth)
-    }
-
     private var focusedSpace: Space? {
         controller.layout.spaces.first { $0.id == controller.layout.focusedSpace }
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if model.sidebarVisible {
-                SidebarView(model: model, controller: controller)
-                    .frame(width: sidebarWidth)
-                Divider()
-                    .frame(width: 1)
-                    .overlay {
-                        ResizeHandle(axis: .horizontal) { moved in
-                            let start = sidebarDragStart ?? sidebarWidth
-                            sidebarDragStart = start
-                            sidebarWidth = min(max(start + moved, 160), 480)
-                        } onEnd: {
-                            sidebarDragStart = nil
-                        }
-                        .frame(width: 12)
-                    }
-                    .zIndex(1)
-            }
-            VStack(spacing: 0) {
-                // The titlebar strip shows the material behind the window.
-                Spacer().frame(height: titlebarHeight)
-                VStack(spacing: 0) {
-                    if case let problems = model.problems, !problems.isEmpty {
-                        ProblemBanner(problems: problems)
-                        Divider()
-                    }
-                    HStack(spacing: 0) {
-                        if let child = controller.viewedChild {
-                            ViewedChildView(child: child, model: model, controller: controller, cache: cache)
-                                .id(child)
-                        } else if let tab = controller.layout.focusedTab {
-                            SplitView(node: tab.root, path: [], tab: tab, model: model, controller: controller, cache: cache)
-                        } else {
-                            ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
-                        }
-                        if model.changesVisible {
-                            Divider()
-                                .frame(width: 1)
-                                .overlay {
-                                    ResizeHandle(axis: .horizontal) { moved in
-                                        let start = changesDragStart ?? changesWidth
-                                        changesDragStart = start
-                                        changesWidth = min(max(start - moved, 200), 700)
-                                    } onEnd: {
-                                        changesDragStart = nil
-                                    }
-                                    .frame(width: 12)
-                                }
-                                .zIndex(1)
-                            ChangesPanel(controller: controller)
-                                .frame(width: changesWidth)
-                        }
+        NavigationSplitView(columnVisibility: $model.columnVisibility) {
+            SidebarView(model: model, controller: controller)
+                .navigationSplitViewColumnWidth(min: 160, ideal: model.config.sidebarWidth, max: 480)
+                .toolbar {
+                    // Hidden with the sidebar, where it would go to the toolbar's overflow on the right; the detail column shows it on the left instead.
+                    if model.columnVisibility != .detailOnly {
+                        ToolbarItem { newSpaceMenu }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Not into the safe area, which the strip lies in.
-                .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: [])
+        } detail: {
+            VStack(spacing: 0) {
+                if case let problems = model.problems, !problems.isEmpty {
+                    ProblemBanner(problems: problems)
+                    Divider()
+                }
+                if let child = controller.viewedChild {
+                    ViewedChildView(child: child, model: model, controller: controller, cache: cache)
+                        .id(child)
+                } else if let tab = controller.layout.focusedTab {
+                    SplitView(node: tab.root, path: [], tab: tab, model: model, controller: controller, cache: cache)
+                } else {
+                    ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .inspector(isPresented: $model.changesVisible) {
+                ChangesPanel(controller: controller)
+                    .inspectorColumnWidth(min: 200, ideal: 360, max: 700)
+            }
+            .toolbar {
+                if model.columnVisibility == .detailOnly {
+                    ToolbarItem(placement: .navigation) { newSpaceMenu }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        model.trigger(.toggleChanges)
+                    } label: {
+                        Label("Changes", systemImage: "sidebar.right")
+                    }
+                    .help("Changes")
+                }
             }
         }
-        .background {
-            SidebarMaterial()
-        }
-        .overlay(alignment: .top) {
-            CentredTitle(title: title)
-        }
-        .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
             if model.paletteOpen {
                 CommandPaletteView(model: model, controller: controller)
@@ -118,7 +81,6 @@ private struct WorkspaceView: View {
             }
         }
         .navigationTitle(title)
-        .onChange(of: model.config.sidebarWidth) { _, width in sidebarWidth = width }
         .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
             // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
             guard !editing, let terminal = controller.visibleTerminal else { return }
@@ -135,6 +97,18 @@ private struct WorkspaceView: View {
             }
         } message: {
             Text(closeMessage)
+        }
+    }
+
+    private var newSpaceMenu: some View {
+        Menu {
+            Button("This Mac") { Task { await controller.newSpace(on: nil) } }
+            ForEach(controller.machines, id: \.name) { machine in
+                Button(machine.name) { Task { await controller.newSpace(on: machine.name) } }
+                    .disabled(machine.state != "connected")
+            }
+        } label: {
+            Label("New Space", systemImage: "plus")
         }
     }
 

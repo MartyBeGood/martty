@@ -132,20 +132,6 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
-        .padding(.top, titlebarHeight)
-        .safeAreaInset(edge: .bottom) {
-            Menu {
-                Button("This Mac") { Task { await controller.newSpace(on: nil) } }
-                ForEach(controller.machines, id: \.name) { machine in
-                    Button(machine.name) { Task { await controller.newSpace(on: machine.name) } }
-                        .disabled(machine.state != "connected")
-                }
-            } label: {
-                Label("New Space", systemImage: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .padding(8)
-        }
     }
 
     /// The hover mark of one row, for its drop target.

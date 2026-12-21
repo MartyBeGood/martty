@@ -16,8 +16,6 @@ struct MarttyApp: App {
             MainWindow(model: model)
         }
         .defaultSize(width: 1200, height: 800)
-        // The sidebar material shows through the titlebar; MainWindow draws the title.
-        .windowStyle(.hiddenTitleBar)
         .commands { AppCommands(model: model) }
     }
 }
@@ -45,7 +43,7 @@ final class AppModel {
 
     private(set) var startup = Startup.starting
     private(set) var config = AppConfig.defaults
-    var sidebarVisible = true
+    var columnVisibility = NavigationSplitViewVisibility.all
     var changesVisible = false
     /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
     var renaming: Rename?
@@ -156,7 +154,7 @@ final class AppModel {
         let layout = controller.layout
         switch action {
         case .toggleSidebar:
-            sidebarVisible.toggle()
+            columnVisibility = columnVisibility == .all ? .detailOnly : .all
         case .toggleChanges:
             changesVisible.toggle()
         case .renameTab:
