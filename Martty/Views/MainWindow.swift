@@ -180,23 +180,36 @@ struct StatusGlyph: View {
     }
 }
 
-/// An inline name editor: Return saves, Escape cancels.
+/// An inline name editor: Return or clicking elsewhere saves, Escape cancels.
 struct RenameField: View {
     let initial: String
     let commit: (String) -> Void
     let cancel: () -> Void
     @State private var text = ""
+    @State private var finished = false
     @FocusState private var focused: Bool
 
     var body: some View {
         TextField("Name", text: $text)
             .textFieldStyle(.roundedBorder)
             .focused($focused)
-            .onSubmit { commit(text) }
-            .onExitCommand(perform: cancel)
+            .onSubmit { finish { commit(text) } }
+            .onExitCommand { finish(cancel) }
+            .onChange(of: focused) { wasFocused, isFocused in
+                // An unchanged name is left alone, so an unnamed Tab or Space keeps following its Terminal.
+                if wasFocused && !isFocused { finish { text == initial ? cancel() : commit(text) } }
+            }
             .onAppear {
                 text = initial
-                focused = true
+                // A sidebar List row is not in the window yet when it appears.
+                Task { focused = true }
             }
+    }
+
+    /// Saves or cancels once: losing focus also follows Return and Escape.
+    private func finish(_ action: () -> Void) {
+        guard !finished else { return }
+        finished = true
+        action()
     }
 }

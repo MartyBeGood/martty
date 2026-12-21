@@ -172,8 +172,10 @@ final class AppModel {
         case .toggleChanges:
             changesVisible.toggle()
         case .renameTab:
+            columnVisibility = .all
             renaming = layout.focusedTab.map { .tab($0.id) }
         case .renameSpace:
+            columnVisibility = .all
             renaming = layout.focusedSpace.map { .space($0) }
         case .commandPalette:
             paletteOpen.toggle()

@@ -116,22 +116,115 @@ struct SidebarView: View {
     @State private var renamingPinned: TabID?
     /// The row a drag hovers (`space:` or `tab:` and its id) and where it would land.
     @State private var hovered: (row: String, drop: RowDrop)?
+    /// The row last chosen in the sidebar, which stays selected over the Space section's focused row while it exists; see `sidebarSelection`.
+    @State private var chosen: String?
+    /// The Terminal choosing `chosen` showed; once another one shows, the focus moved some other way.
+    @State private var chosenFocus: String?
+    @FocusState private var listFocused: Bool
+    /// The Space header under the pointer, which shows its New Tab button.
+    @State private var hoveredHeader: String?
 
     var body: some View {
-        // A plain scroll view, not a sidebar List: a List draws its own background, and the window's one material must show here and in the titlebar strip alike.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+        ScrollViewReader { proxy in
+            List(selection: selection) {
                 // Groups (Pinned, Agents) repeat rows of the sections; a Tab is renamed in its Space's section.
-                ForEach(controller.sidebarGroups) { group in
-                    sectionView(group)
-                }
-                ForEach(controller.sidebarSections) { section in
+                ForEach(controller.sidebarGroups + controller.sidebarSections) { section in
                     sectionView(section)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .listStyle(.sidebar)
+            .focused($listFocused)
+            .onChange(of: listFocused) { _, focused in model.sidebarHasKeys = focused }
+            .onChange(of: model.sidebarHasKeys) { _, hasKeys in
+                if !hasKeys, let row = chosenRow, !row.showsFocus(visibleTerminal: controller.visibleTerminal) { chosen = nil }
+            }
+            // A chosen row that goes away (unpinned, an Agent turned idle) is forgotten, so it cannot take the highlight back later.
+            .onChange(of: chosenRow == nil) { _, gone in if gone { chosen = nil } }
+            .onChange(of: controller.visibleTerminal) { focusChanged() }
+            .onChange(of: controller.layout.focusedTab?.id) { focusChanged() }
+            .onKeyPress(.return) {
+                // A rename field's Return saves the name.
+                guard model.renaming == nil else { return .ignored }
+                // The visible Pane's surface takes first responder once the sidebar lets go of the keys, so an opened Terminal's Tab shows first.
+                if let row = chosenRow, let terminal = row.unsortedTerminal(in: controller.sidebarSections) {
+                    Task {
+                        await controller.open(terminal: terminal)
+                        model.sidebarHasKeys = false
+                    }
+                } else {
+                    model.sidebarHasKeys = false
+                }
+                return .handled
+            }
+            .onExitCommand { model.sidebarHasKeys = false }
+            .onChange(of: model.renaming, initial: true) { _, target in reveal(target, proxy: proxy) }
         }
+    }
+
+    private func row(_ id: String) -> SidebarRow? {
+        (controller.sidebarGroups + controller.sidebarSections).lazy.flatMap(\.rows).first { $0.id == id }
+    }
+
+    private var chosenRow: SidebarRow? {
+        chosen.flatMap(row)
+    }
+
+    /// The highlighted row; choosing one shows it, except that an Unsorted Terminal only opens on a click or Return.
+    private var selection: Binding<String?> {
+        Binding(
+            get: { sidebarSelection(chosen: chosen, groups: controller.sidebarGroups, sections: controller.sidebarSections) },
+            set: { id in
+                chosen = id
+                guard let id, let row = row(id) else { return }
+                // Choosing happens in the focused List; holding the keys first keeps the newly shown surface from taking them.
+                model.sidebarHasKeys = true
+                guard row.unsortedTerminal(in: controller.sidebarSections) == nil else {
+                    chosenFocus = controller.visibleTerminal
+                    return
+                }
+                switch row.kind {
+                case .tab(let tab): controller.focus(tab: tab)
+                case .child(let terminal, _): controller.view(child: terminal)
+                case .agent(let terminal) where row.childTab != nil: controller.view(child: terminal)
+                case .agent(let terminal): Task { await controller.open(terminal: terminal) }
+                case .unsorted: break
+                }
+                // An Agent shows once it opens.
+                chosenFocus = if case .agent(let terminal) = row.kind { terminal } else { controller.visibleTerminal }
+            }
+        )
+    }
+
+    /// A focus change other than the one choosing a row made (keys, palette, a Pane click) moves the highlight to the Space section's row.
+    private func focusChanged() {
+        let visible = controller.visibleTerminal
+        if visible != chosenFocus || chosenRow?.showsFocus(visibleTerminal: visible) == false { chosen = nil }
+    }
+
+    /// Shows the row whose rename field `target` opens: the sidebar, its section unfolded, scrolled to it.
+    private func reveal(_ target: AppModel.Rename?, proxy: ScrollViewProxy) {
+        let layout = controller.layout
+        let shown: (section: String, row: String?)
+        switch target {
+        case .tab(let tab):
+            guard let space = layout.spaces.first(where: { $0.tabs.contains { $0.id == tab } }) else {
+                model.renaming = nil
+                return
+            }
+            shown = renamingPinned == tab ? ("pinned", "pinned:\(tab.raw)") : (space.id.raw, "tab:\(tab.raw)")
+        case .space(let id):
+            guard let space = layout.spaces.first(where: { $0.id == id }) else {
+                model.renaming = nil
+                return
+            }
+            shown = (id.raw, space.tabs.first.map { "tab:\($0.id.raw)" })
+        case nil:
+            return
+        }
+        expanded(shown.section).wrappedValue = true
+        guard let row = shown.row else { return }
+        // After the unfolded section's rows exist; centred, so a Space's header above its first row shows too.
+        Task { proxy.scrollTo(row, anchor: .center) }
     }
 
     /// The hover mark of one row, for its drop target.
@@ -149,18 +242,33 @@ struct SidebarView: View {
     }
 
     private func sectionView(_ section: SidebarSection) -> some View {
-        DisclosureGroup(isExpanded: expanded(section.id)) {
+        Section(isExpanded: expanded(section.id)) {
             ForEach(section.rows) { row in
                 rowView(row, in: section)
+                    .overlay(alignment: .bottom) {
+                        // A Space dropped after this one lands past its Tabs, so its last row draws that line.
+                        if let space = section.space, row.id == section.rows.last?.id, hovered?.row == "space:\(space.raw)", hovered?.drop == .after {
+                            InsertionLine(drop: .after)
+                        }
+                    }
+                    .tag(row.id)
+                    .id(row.id)
             }
-        } label: {
+        } header: {
             if let space = section.space {
                 header(section)
                     .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside {
+                            hoveredHeader = section.id
+                        } else if hoveredHeader == section.id {
+                            hoveredHeader = nil
+                        }
+                    }
                     .contextMenu { spaceMenu(space) }
                     .dragSource(.space(space), title: section.title, model: model)
-                    // A Space dropped after this one lands past its Tabs, so the section draws that line at its bottom.
-                    .modifier(RowDropTarget(model: model, shown: hover("space:\(space.raw)"), drawsAfter: false) { item, y in
+                    // Folded or empty, the header itself draws the line after the Space.
+                    .modifier(RowDropTarget(model: model, shown: hover("space:\(space.raw)"), drawsAfter: section.rows.isEmpty || !expanded(section.id).wrappedValue) { item, y in
                         switch item {
                         case .space(let dragged): dragged == space ? nil : y < 0.5 ? .before : .after
                         case .pane(let pane): controller.canMove(pane: pane, to: space) ? .onto : nil
@@ -175,11 +283,6 @@ struct SidebarView: View {
                     })
             } else {
                 header(section)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if let space = section.space, hovered?.row == "space:\(space.raw)", hovered?.drop == .after {
-                InsertionLine(drop: .after)
             }
         }
     }
@@ -313,7 +416,7 @@ struct SidebarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let space = section.space {
+            if let space = section.space, hoveredHeader == section.id {
                 Button {
                     Task { await controller.newTab(in: space) }
                 } label: {
@@ -396,18 +499,16 @@ struct SidebarView: View {
                 .frame(width: 14)
         }
         .padding(.leading, Double(row.depth) * 12)
-        .padding(.horizontal, 6)
         .padding(.vertical, 3)
-        .background(row.isFocused ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
-        .onTapGesture {
-            switch row.kind {
-            case .tab(let tab): controller.focus(tab: tab)
-            case .child(let terminal, _): controller.view(child: terminal)
-            case .agent(let terminal) where row.childTab != nil: controller.view(child: terminal)
-            case .unsorted(let terminal), .agent(let terminal): Task { await controller.open(terminal: terminal) }
+        .simultaneousGesture(TapGesture().onEnded {
+            // Selecting an Unsorted Terminal only highlights it; a click opens it.
+            guard let terminal = row.unsortedTerminal(in: controller.sidebarSections) else { return }
+            Task {
+                await controller.open(terminal: terminal)
+                model.sidebarHasKeys = false
             }
-        }
+        })
     }
 
     private func tabTitle(_ id: TabID) -> String? {
