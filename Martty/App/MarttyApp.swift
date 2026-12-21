@@ -45,6 +45,8 @@ final class AppModel {
     private(set) var config = AppConfig.defaults
     var columnVisibility = NavigationSplitViewVisibility.all
     var changesVisible = false
+    /// While the sidebar holds the keys, surfaces leave first responder to it; a key it has no binding for hands them to the visible Pane.
+    var sidebarHasKeys = false
     /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
     var renaming: Rename?
     /// While the command palette is open app shortcuts are off, as while renaming.
@@ -124,6 +126,18 @@ final class AppModel {
             NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 MainActor.assumeIsolated {
                     if self?.dragging != nil { self?.dragging = nil }
+                }
+                return event
+            }
+            // A key the sidebar has no binding for, and that is no app shortcut, goes to the visible Pane, which keeps the keys from then on.
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, self.sidebarHasKeys, !(event.window?.firstResponder is NSTextView) else { return }
+                    if let shortcut = KeyRouter.shortcut(for: event), KeyRouter.staysInSidebar(shortcut) || KeyRouter.match(event, keys: self.config.keys) != nil { return }
+                    self.sidebarHasKeys = false
+                    guard let terminal = controller.visibleTerminal else { return }
+                    let surface = cache.surface(for: terminal)
+                    surface.window?.makeFirstResponder(surface)
                 }
                 return event
             }

@@ -19,7 +19,7 @@ struct PaneView: View {
                     .contentShape(Rectangle())
                     .dragSource(.pane(address), title: title, model: model)
             }
-            TerminalSurface(view: cache.surface(for: address), wantsFocus: isFocused)
+            TerminalSurface(view: cache.surface(for: address), wantsFocus: isFocused && !model.sidebarHasKeys)
         }
         .overlay {
             Rectangle()

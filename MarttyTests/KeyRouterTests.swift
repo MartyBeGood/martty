@@ -41,4 +41,15 @@ struct KeyRouterTests {
         unbound[.newTab] = nil
         #expect(KeyRouter.match(try key("t", ignoringModifiers: "t", keyCode: 17, .command), keys: unbound) == nil)
     }
+
+    @Test func sidebarKeepsOnlyItsBindings() {
+        for key in [Key.up, .down, .enter, .esc] {
+            #expect(KeyRouter.staysInSidebar(Shortcut(key: key, modifiers: [])))
+        }
+        #expect(!KeyRouter.staysInSidebar(Shortcut(key: .left, modifiers: [])))
+        #expect(!KeyRouter.staysInSidebar(Shortcut(key: .char("a"), modifiers: [])))
+        #expect(!KeyRouter.staysInSidebar(Shortcut(key: .tab, modifiers: [])))
+        #expect(!KeyRouter.staysInSidebar(Shortcut(key: .up, modifiers: [.shift])))
+        #expect(!KeyRouter.staysInSidebar(Shortcut(key: .char("k"), modifiers: [.cmd])))
+    }
 }

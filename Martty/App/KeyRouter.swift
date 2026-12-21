@@ -8,6 +8,11 @@ enum KeyRouter {
         return keys.first { $0.value == shortcut }?.key
     }
 
+    /// Whether the sidebar keeps a key while it has the keys: its bindings are the bare arrows up and down, Return and Escape.
+    static func staysInSidebar(_ shortcut: Shortcut) -> Bool {
+        shortcut.modifiers.isEmpty && [.up, .down, .enter, .esc].contains(shortcut.key)
+    }
+
     /// The event as a Shortcut: named keys by key code, others by `charactersIgnoringModifiers`, lowercased, with shifted brackets taken as brackets.
     static func shortcut(for event: NSEvent) -> Shortcut? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
