@@ -30,7 +30,7 @@ final class AppModel {
         case running(WorkspaceController, SurfaceCache)
     }
 
-    enum Rename: Equatable {
+    enum Rename: Hashable {
         case space(SpaceID)
         case tab(TabID)
     }
@@ -47,7 +47,7 @@ final class AppModel {
     var changesVisible = false
     /// While the sidebar holds the keys, surfaces leave first responder to it; a key it has no binding for hands them to the visible Pane.
     var sidebarHasKeys = false
-    /// The Space or Tab being renamed inline; app shortcuts are off meanwhile so the text field keeps its keys.
+    /// The Space or Tab being renamed in the rename panel; app shortcuts are off meanwhile so the text field keeps its keys.
     var renaming: Rename?
     /// While the command palette is open app shortcuts are off, as while renaming.
     var paletteOpen = false
@@ -172,10 +172,8 @@ final class AppModel {
         case .toggleChanges:
             changesVisible.toggle()
         case .renameTab:
-            columnVisibility = .all
             renaming = layout.focusedTab.map { .tab($0.id) }
         case .renameSpace:
-            columnVisibility = .all
             renaming = layout.focusedSpace.map { .space($0) }
         case .commandPalette:
             paletteOpen.toggle()

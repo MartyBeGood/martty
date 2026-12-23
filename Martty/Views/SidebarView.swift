@@ -112,8 +112,6 @@ struct SidebarView: View {
     let controller: WorkspaceController
     /// Folded section ids, separated by spaces.
     @SceneStorage("foldedSections") private var folded = ""
-    /// The Pinned row whose Tab is being renamed; its Space section's row stays plain meanwhile.
-    @State private var renamingPinned: TabID?
     /// The row a drag hovers (`space:` or `tab:` and its id) and where it would land.
     @State private var hovered: (row: String, drop: RowDrop)?
     /// The row last chosen in the sidebar, which stays selected over the Space section's focused row while it exists; see `sidebarSelection`.
@@ -125,40 +123,34 @@ struct SidebarView: View {
     @State private var hoveredHeader: String?
 
     var body: some View {
-        ScrollViewReader { proxy in
-            List(selection: selection) {
-                // Groups (Pinned, Agents) repeat rows of the sections; a Tab is renamed in its Space's section.
-                ForEach(controller.sidebarGroups + controller.sidebarSections) { section in
-                    sectionView(section)
-                }
+        List(selection: selection) {
+            ForEach(controller.sidebarGroups + controller.sidebarSections) { section in
+                sectionView(section)
             }
-            .listStyle(.sidebar)
-            .focused($listFocused)
-            .onChange(of: listFocused) { _, focused in model.sidebarHasKeys = focused }
-            .onChange(of: model.sidebarHasKeys) { _, hasKeys in
-                if !hasKeys, let row = chosenRow, !row.showsFocus(visibleTerminal: controller.visibleTerminal) { chosen = nil }
-            }
-            // A chosen row that goes away (unpinned, an Agent turned idle) is forgotten, so it cannot take the highlight back later.
-            .onChange(of: chosenRow == nil) { _, gone in if gone { chosen = nil } }
-            .onChange(of: controller.visibleTerminal) { focusChanged() }
-            .onChange(of: controller.layout.focusedTab?.id) { focusChanged() }
-            .onKeyPress(.return) {
-                // A rename field's Return saves the name.
-                guard model.renaming == nil else { return .ignored }
-                // The visible Pane's surface takes first responder once the sidebar lets go of the keys, so an opened Terminal's Tab shows first.
-                if let row = chosenRow, let terminal = row.unsortedTerminal(in: controller.sidebarSections) {
-                    Task {
-                        await controller.open(terminal: terminal)
-                        model.sidebarHasKeys = false
-                    }
-                } else {
+        }
+        .listStyle(.sidebar)
+        .focused($listFocused)
+        .onChange(of: listFocused) { _, focused in model.sidebarHasKeys = focused }
+        .onChange(of: model.sidebarHasKeys) { _, hasKeys in
+            if !hasKeys, let row = chosenRow, !row.showsFocus(visibleTerminal: controller.visibleTerminal) { chosen = nil }
+        }
+        // A chosen row that goes away (unpinned, an Agent turned idle) is forgotten, so it cannot take the highlight back later.
+        .onChange(of: chosenRow == nil) { _, gone in if gone { chosen = nil } }
+        .onChange(of: controller.visibleTerminal) { focusChanged() }
+        .onChange(of: controller.layout.focusedTab?.id) { focusChanged() }
+        .onKeyPress(.return) {
+            // The visible Pane's surface takes first responder once the sidebar lets go of the keys, so an opened Terminal's Tab shows first.
+            if let row = chosenRow, let terminal = row.unsortedTerminal(in: controller.sidebarSections) {
+                Task {
+                    await controller.open(terminal: terminal)
                     model.sidebarHasKeys = false
                 }
-                return .handled
+            } else {
+                model.sidebarHasKeys = false
             }
-            .onExitCommand { model.sidebarHasKeys = false }
-            .onChange(of: model.renaming, initial: true) { _, target in reveal(target, proxy: proxy) }
+            return .handled
         }
+        .onExitCommand { model.sidebarHasKeys = false }
     }
 
     private func row(_ id: String) -> SidebarRow? {
@@ -201,32 +193,6 @@ struct SidebarView: View {
         if visible != chosenFocus || chosenRow?.showsFocus(visibleTerminal: visible) == false { chosen = nil }
     }
 
-    /// Shows the row whose rename field `target` opens: the sidebar, its section unfolded, scrolled to it.
-    private func reveal(_ target: AppModel.Rename?, proxy: ScrollViewProxy) {
-        let layout = controller.layout
-        let shown: (section: String, row: String?)
-        switch target {
-        case .tab(let tab):
-            guard let space = layout.spaces.first(where: { $0.tabs.contains { $0.id == tab } }) else {
-                model.renaming = nil
-                return
-            }
-            shown = renamingPinned == tab ? ("pinned", "pinned:\(tab.raw)") : (space.id.raw, "tab:\(tab.raw)")
-        case .space(let id):
-            guard let space = layout.spaces.first(where: { $0.id == id }) else {
-                model.renaming = nil
-                return
-            }
-            shown = (id.raw, space.tabs.first.map { "tab:\($0.id.raw)" })
-        case nil:
-            return
-        }
-        expanded(shown.section).wrappedValue = true
-        guard let row = shown.row else { return }
-        // After the unfolded section's rows exist; centred, so a Space's header above its first row shows too.
-        Task { proxy.scrollTo(row, anchor: .center) }
-    }
-
     /// The hover mark of one row, for its drop target.
     private func hover(_ row: String) -> Binding<RowDrop?> {
         Binding(
@@ -252,7 +218,6 @@ struct SidebarView: View {
                         }
                     }
                     .tag(row.id)
-                    .id(row.id)
             }
         } header: {
             if let space = section.space {
@@ -290,10 +255,7 @@ struct SidebarView: View {
     private func spaceMenu(_ space: SpaceID) -> some View {
         let index = controller.layout.spaces.firstIndex { $0.id == space }
         return Group {
-            Button("Rename") {
-                renamingPinned = nil
-                model.renaming = .space(space)
-            }
+            Button("Rename") { model.renaming = .space(space) }
             Button("Move Up") { index.map { controller.move(space: space, to: $0 - 1) } }
                 .disabled(index == nil || index == 0)
             Button("Move Down") { index.map { controller.move(space: space, to: $0 + 1) } }
@@ -305,10 +267,7 @@ struct SidebarView: View {
     private func tabMenu(_ tab: TabID, in space: Space) -> some View {
         let index = space.tabs.firstIndex { $0.id == tab }
         return Group {
-            Button("Rename") {
-                renamingPinned = nil
-                model.renaming = .tab(tab)
-            }
+            Button("Rename") { model.renaming = .tab(tab) }
             Button("Move Up") { index.map { controller.move(tab: tab, to: $0 - 1) } }
                 .disabled(index == nil || index == 0)
             Button("Move Down") { index.map { controller.move(tab: tab, to: $0 + 1) } }
@@ -319,10 +278,7 @@ struct SidebarView: View {
 
     private func pinnedMenu(_ tab: TabID) -> some View {
         Group {
-            Button("Rename") {
-                renamingPinned = tab
-                model.renaming = .tab(tab)
-            }
+            Button("Rename") { model.renaming = .tab(tab) }
             Button("Unpin") { controller.setPinned(tab: tab, pinned: false) }
             Button("Close") { model.requestClose(.tab(tab)) }
         }
@@ -390,18 +346,9 @@ struct SidebarView: View {
     @ViewBuilder
     private func header(_ section: SidebarSection) -> some View {
         HStack(spacing: 6) {
-            if let space = section.space, model.renaming == .space(space) {
-                RenameField(initial: controller.layout.spaces.first { $0.id == space }?.name ?? section.title) { name in
-                    Task { await controller.rename(space: space, to: name) }
-                    model.renaming = nil
-                } cancel: {
-                    model.renaming = nil
-                }
-            } else {
-                Text(section.title)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-            }
+            Text(section.title)
+                .fontWeight(.semibold)
+                .lineLimit(1)
             if let machine = section.machine {
                 Text(machine)
                     .font(.caption)
@@ -430,9 +377,7 @@ struct SidebarView: View {
 
     private func rowView(_ row: SidebarRow, in section: SidebarSection) -> some View {
         let pinned = section.id == "pinned"
-        let renamingHere: TabID? = if case .tab(let tab) = row.kind, model.renaming == .tab(tab), section.space != nil || pinned,
-                                      pinned == (renamingPinned == tab) { tab } else { nil }
-        return rowContent(row, renamingHere: renamingHere, pinned: pinned)
+        return rowContent(row, pinned: pinned)
             .contextMenu {
                 if case .tab(let tab) = row.kind {
                     if pinned {
@@ -445,8 +390,8 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func rowContent(_ row: SidebarRow, renamingHere: TabID?, pinned: Bool) -> some View {
-        let content = rowBody(row, renamingHere: renamingHere)
+    private func rowContent(_ row: SidebarRow, pinned: Bool) -> some View {
+        let content = rowBody(row)
         // Only Tab rows in a Space's section reorder; Pinned and Agents rows repeat them.
         if !pinned, case .tab(let tab) = row.kind, let space = controller.layout.spaces.first(where: { $0.tabs.contains { $0.id == tab } }) {
             content
@@ -461,37 +406,26 @@ struct SidebarView: View {
         }
     }
 
-    private func rowBody(_ row: SidebarRow, renamingHere: TabID?) -> some View {
+    private func rowBody(_ row: SidebarRow) -> some View {
         HStack(spacing: 6) {
-            if let tab = renamingHere {
-                RenameField(initial: tabName(tab) ?? tabTitle(tab) ?? row.title) { name in
-                    Task { await controller.rename(tab: tab, to: name) }
-                    model.renaming = nil
-                    renamingPinned = nil
-                } cancel: {
-                    model.renaming = nil
-                    renamingPinned = nil
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(row.title)
+                        .lineLimit(1)
+                        .foregroundStyle(row.kind.isNested ? .secondary : .primary)
+                        .layoutPriority(1)
+                    if let directory = row.directory {
+                        Text(directory)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(row.title)
-                            .lineLimit(1)
-                            .foregroundStyle(row.kind.isNested ? .secondary : .primary)
-                            .layoutPriority(1)
-                        if let directory = row.directory {
-                            Text(directory)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    if let subtitle = row.subtitle {
-                        Text(subtitle)
-                            .font(.caption)
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
-                    }
+                if let subtitle = row.subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -509,14 +443,6 @@ struct SidebarView: View {
                 model.sidebarHasKeys = false
             }
         })
-    }
-
-    private func tabTitle(_ id: TabID) -> String? {
-        controller.sidebarSections.lazy.flatMap(\.rows).first { $0.kind == .tab(id) }?.title
-    }
-
-    private func tabName(_ id: TabID) -> String? {
-        controller.layout.spaces.lazy.flatMap(\.tabs).first { $0.id == id }?.name
     }
 }
 
