@@ -102,6 +102,7 @@ private struct PaneTitleBar<Leading: View, Trailing: View>: View {
     let model: AppModel
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
+    @State private var hoveringTitle = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -125,20 +126,40 @@ private struct PaneTitleBar<Leading: View, Trailing: View>: View {
 
     @ViewBuilder
     private var titleLabel: some View {
-        let label = Label(title, systemImage: "terminal")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(isFocused ? .primary : .secondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.horizontal, 10)
-            .frame(height: TitleBar.height)
         if let draggedPane {
-            label
+            label(showMoveIcon: hoveringTitle)
+                .background {
+                    if hoveringTitle {
+                        Capsule().fill(.primary.opacity(0.09)).padding(.horizontal, 3)
+                    }
+                }
+                .frame(height: TitleBar.height)
+                .keepsWindowStill()
                 .contentShape(Rectangle())
-                .dragSource(.pane(draggedPane), title: title, model: model)
+                .onHover { hoveringTitle = $0 }
+                .dragSource(.pane(draggedPane), model: model) {
+                    label(showMoveIcon: false)
+                        .fixedSize()
+                        .background(.regularMaterial, in: Capsule())
+                }
         } else {
-            label.allowsHitTesting(false)
+            label(showMoveIcon: false).allowsHitTesting(false)
         }
+    }
+
+    private func label(showMoveIcon: Bool) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: showMoveIcon ? "arrow.up.and.down.and.arrow.left.and.right" : "terminal")
+                .frame(width: 16)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(isFocused ? .primary : .secondary)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .padding(.horizontal, 10)
+        .frame(height: 22)
     }
 }
 

@@ -12,6 +12,7 @@ struct ProblemBanner: View {
                         .foregroundStyle(.yellow)
                     Text(problem.message)
                         .textSelection(.enabled)
+                        .keepsWindowStill()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         problem.dismiss()

@@ -14,8 +14,8 @@ enum DragItem: Codable, Equatable, Transferable {
 
 extension View {
     /// Drags `item` as a move within the app, keeping it in `model.dragging` while the drag lasts.
-    func dragSource(_ item: DragItem, title: String, model: AppModel) -> some View {
-        draggable(item) { Text(title) }
+    func dragSource<Preview: View>(_ item: DragItem, model: AppModel, @ViewBuilder preview: () -> Preview) -> some View {
+        draggable(item, preview: preview)
             .dragConfiguration(DragConfiguration(operationsWithinApp: .init(allowMove: true), operationsOutsideApp: .init(allowCopy: false)))
             .onDragSessionUpdated { session in
                 switch session.phase {
@@ -240,7 +240,7 @@ struct SidebarView: View {
                         }
                     }
                     .contextMenu { spaceMenu(space, machine: section.machine) }
-                    .dragSource(.space(space), title: section.title, model: model)
+                    .dragSource(.space(space), model: model) { Text(section.title) }
                     // Folded or empty, the header itself draws the line after the Space.
                     .modifier(RowDropTarget(model: model, shown: hover("space:\(space.raw)"), drawsAfter: section.rows.isEmpty || !expanded(section.id).wrappedValue) { item, y in
                         switch item {
@@ -418,7 +418,7 @@ struct SidebarView: View {
         // Only Tab rows in a Space's section reorder; Pinned and Agents rows repeat them.
         if !pinned, case .tab(let tab) = row.kind, let space = controller.layout.spaces.first(where: { $0.tabs.contains { $0.id == tab } }) {
             content
-                .dragSource(.tab(tab), title: row.title, model: model)
+                .dragSource(.tab(tab), model: model) { Text(row.title) }
                 .modifier(RowDropTarget(model: model, shown: hover("tab:\(tab.raw)")) { item, y in
                     tabRowDrop(item, tab: tab, in: space, y: y)
                 } perform: { item, drop in

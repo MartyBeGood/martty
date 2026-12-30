@@ -8,7 +8,7 @@ struct TitleBarTests {
     private static let runtime = Result { try GhosttyRuntime(configFiles: []) }
 
     /// One connected core with a Tab holding t1 beside t2 above t3, t1 focused.
-    private actor Core: HcAPI, SessionSource {
+    actor Core: HcAPI, SessionSource {
         private(set) var ran = 0
         private(set) var killed: [String] = []
         private var feed: AsyncThrowingStream<FeedMessage, Error>.Continuation?
@@ -42,7 +42,10 @@ struct TitleBarTests {
             ran += 1
             return "new\(ran)"
         }
-        func kill(_ address: String) async throws { killed.append(address) }
+        func kill(_ address: String) async throws {
+            killed.append(address)
+            feed?.yield(.event(.finished(terminal: address)))
+        }
         func label(_ address: String, _ labels: [String: String]) async throws {}
         func docGet(_ name: String) async throws -> (value: JSONValue?, version: UInt64) { (layout, version) }
         func docSet(_ name: String, _ value: JSONValue?, version: UInt64) async throws -> UInt64 {
@@ -55,12 +58,17 @@ struct TitleBarTests {
         func exec(on: String?, argv: [String], cwd: String?) async throws -> ExecOutput { ExecOutput(code: 1) }
     }
 
+    final class TestWindow: NSWindow {
+        var startedDrag = false
+        override func performDrag(with event: NSEvent) { startedDrag = true }
+    }
+
     /// A shown workspace whose controls are found by accessibility label.
     @MainActor
-    private final class Host {
+    final class Host {
         let model = AppModel()
         let controller: WorkspaceController
-        let window: NSWindow
+        let window: TestWindow
         private var session: Task<Void, Never>?
 
         init(core: Core? = nil) throws {
@@ -69,7 +77,7 @@ struct TitleBarTests {
             controller = WorkspaceController(session: source, config: .defaults, home: "/", isRepoRoot: { _ in false })
             let cache = SurfaceCache(runtime: try TitleBarTests.runtime.get(), hcPath: url, controller: controller, isAppShortcut: { _ in false })
             model.startup = .running(controller, cache)
-            window = NSWindow(contentViewController: NSHostingController(rootView: WorkspaceView(model: model, controller: controller, cache: cache).environment(\.accessibilityEnabled, true)))
+            window = TestWindow(contentViewController: NSHostingController(rootView: WorkspaceView(model: model, controller: controller, cache: cache).environment(\.accessibilityEnabled, true)))
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
@@ -99,8 +107,15 @@ struct TitleBarTests {
         func click(_ frame: CGRect) {
             let location = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                window.sendEvent(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+                let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                NSApp.sendEvent(event)
             }
+        }
+
+        func startsWindowDrag(_ frame: CGRect) -> Bool {
+            window.startedDrag = false
+            click(frame)
+            return window.startedDrag
         }
 
         func wait(until condition: () async -> Bool) async throws {
@@ -181,14 +196,44 @@ struct TitleBarTests {
         host.click(try #require(host.frames("Close Pane").last))
         try await host.wait { await !core.killed.isEmpty }
         #expect(await core.killed == ["t3"])
+        try await host.wait { host.frames("Close Pane").count == 2 }
         #expect(host.controller.visibleTerminal == "t1")
 
         host.click(try #require(host.frames("Split Down").dropFirst().first))
         try await host.wait { await core.ran == 1 && host.controller.visibleTerminal == "new1" }
-        guard case .split(_, _, .pane("t1"), .split(.vertical, _, .split(.vertical, _, let above, let below), _)) = host.controller.layout.focusedTab?.root else {
+        guard case .split(_, _, .pane("t1"), .split(.vertical, _, let above, let below)) = host.controller.layout.focusedTab?.root else {
             Issue.record("t2 was not split: \(String(describing: host.controller.layout.focusedTab?.root))")
             return
         }
         #expect(above == .pane(terminal: "t2") && below == .pane(terminal: "new1"))
+    }
+
+    /// macOS drags the window from its title bar area on its own, beside any SwiftUI drag that starts there.
+    @Test func draggingAPaneTitleLeavesTheWindow() async throws {
+        let core = try Core()
+        let host = try Host(core: core)
+        defer { host.close() }
+        try await host.wait { host.frames("Close Pane").count == 3 }
+        host.model.columnVisibility = .detailOnly
+        try await Task.sleep(for: .milliseconds(500))
+        // Hide the hosted window's native title so it doesn't intercept clicks.
+        host.window.title = ""
+        host.window.titleVisibility = .hidden
+        for address in ["t1", "t2"] {
+            let title = try #require(host.frames("title \(address)").last)
+            #expect(!host.startsWindowDrag(title))
+            try await host.wait { host.window.isMovable }
+            #expect(host.startsWindowDrag(CGRect(x: title.maxX + 60, y: title.midY, width: 1, height: 1)))
+        }
+
+        // A lone Pane has nowhere to go, so its title drags the window.
+        host.click(try #require(host.frames("Close Pane").last))
+        try await host.wait { host.frames("Close Pane").count == 2 }
+        host.click(try #require(host.frames("Close Pane").last))
+        try await host.wait { host.frames("Close Pane").count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        try #require(host.frames("Close Pane").count == 1)
+        host.window.title = ""
+        #expect(host.startsWindowDrag(try #require(host.frames("title t1").last)))
     }
 }

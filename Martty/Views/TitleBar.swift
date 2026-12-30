@@ -14,6 +14,35 @@ extension View {
     func dragsWindow() -> some View {
         background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
+
+    /// Let the content handle drags even inside the window's native title bar.
+    func keepsWindowStill() -> some View {
+        background(WindowDragBlocker().allowsHitTesting(false))
+    }
+}
+
+private struct WindowDragBlocker: NSViewRepresentable {
+    final class BlockerView: NSView {
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, window.isMovable,
+                      self.bounds.intersection(self.visibleRect).contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+                // AppKit decides whether to start a title bar drag while dispatching mouse-down.
+                window.isMovable = false
+                DispatchQueue.main.async { window.isMovable = true }
+                return event
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> BlockerView { BlockerView() }
+    func updateNSView(_ view: BlockerView, context: Context) {}
 }
 
 /// The sidebar toggle and New Tab, beside the window controls. It lies over the window so the toggle stays put while the sidebar slides.
