@@ -21,7 +21,7 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     private(set) var generation: UInt = 0
 
     private let app: ghostty_app_t
-    private var command: String
+    private let command: String
     private let workingDirectory: String?
     private var isFreed = false
 
@@ -57,9 +57,8 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     // MARK: Lifecycle
 
     /// Starts `command` in a fresh surface. The old surface is freed on the next main-queue turn, never inside a Ghostty callback.
-    func restart(command: String) {
+    func restart() {
         guard !isFreed else { return }
-        self.command = command
         let old = surface
         surface = nil
         SurfaceRegistry.unregister(generation)

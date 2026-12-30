@@ -36,7 +36,7 @@ final class SurfaceCache {
 
     /// Runs `hc attach` again in the Terminal's surface, if it has one.
     func restart(_ address: String) {
-        surfaces[address]?.restart(command: command(address))
+        surfaces[address]?.restart()
     }
 
     private func command(_ address: String) -> String {

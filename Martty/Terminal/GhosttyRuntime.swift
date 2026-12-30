@@ -17,6 +17,7 @@ final class GhosttyRuntime {
     private(set) var diagnostics: [String] = []
     private var app: ghostty_app_t?
     private var config: ghostty_config_t?
+    private var currentScheme: ghostty_color_scheme_e?
     private var appearanceObservation: NSKeyValueObservation?
 
     private static var didInitGhostty = false
@@ -62,12 +63,16 @@ final class GhosttyRuntime {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
     }
 
-    /// Each surface keeps its own scheme, so live ones (cached Panes in other Tabs too) are told as well as the app.
-    private func setColorScheme(_ scheme: ghostty_color_scheme_e) {
-        guard let app else { return }
+    /// hc answers programs' color queries from the display information it samples on attach.
+    /// Reattach the viewers (including cached Tabs) so hc also notifies running programs that requested mode 2031.
+    func setColorScheme(_ scheme: ghostty_color_scheme_e) {
+        guard let app, scheme != currentScheme else { return }
+        currentScheme = scheme
         ghostty_app_set_color_scheme(app, scheme)
-        for surface in SurfaceRegistry.liveSurfaces {
-            ghostty_surface_set_color_scheme(surface, scheme)
+        for view in SurfaceRegistry.liveViews {
+            // Leave disconnected Panes to the controller's retry policy.
+            guard let surface = view.surface, !ghostty_surface_process_exited(surface) else { continue }
+            view.restart()
         }
     }
 
@@ -398,9 +403,9 @@ enum SurfaceRegistry {
         entries[token] = nil
     }
 
-    /// The current surfaces of every live view.
-    static var liveSurfaces: [ghostty_surface_t] {
-        entries.keys.compactMap { liveView(for: $0)?.surface }
+    /// Snapshot before restarting views, which unregisters their old tokens.
+    static var liveViews: [TerminalSurfaceView] {
+        entries.keys.compactMap { liveView(for: $0) }
     }
 
     /// The view for `token` while that token's surface is still the view's current one.
