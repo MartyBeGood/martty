@@ -197,7 +197,12 @@ final class ReviewPanelModel: NSObject, WKScriptMessageHandler, WKNavigationDele
         switch action {
         case "focus": returnFocus?()
         case "copy": copyReview()
-        case "edit": editing = true
+        case "edit":
+            editing = true
+            // A focused HTML textarea also needs the web view to own the window's keyboard.
+            if let browser, let window = browser.window, !window.hasTextOrReviewFocus {
+                window.makeFirstResponder(browser)
+            }
         case "cancel":
             editing = false
             if pending { refresh() }

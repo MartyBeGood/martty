@@ -132,9 +132,7 @@ final class AppModel {
             // A key the sidebar has no binding for, and that is no app shortcut, goes to the visible Pane, which keeps the keys from then on.
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 MainActor.assumeIsolated {
-                    guard let self, self.sidebarHasKeys, !(event.window?.firstResponder is NSTextView) else { return }
-                    if let shortcut = KeyRouter.shortcut(for: event), KeyRouter.staysInSidebar(shortcut) || KeyRouter.match(event, keys: self.config.keys) != nil { return }
-                    self.sidebarHasKeys = false
+                    guard self?.releaseSidebarForTyping(event) == true else { return }
                     guard let terminal = controller.visibleTerminal else { return }
                     let surface = cache.surface(for: terminal)
                     surface.window?.makeFirstResponder(surface)
@@ -160,6 +158,13 @@ final class AppModel {
         } catch {
             startup = .failed("Could not start: \(error)")
         }
+    }
+
+    func releaseSidebarForTyping(_ event: NSEvent) -> Bool {
+        guard sidebarHasKeys, let window = event.window, !window.hasTextOrReviewFocus else { return false }
+        if let shortcut = KeyRouter.shortcut(for: event), KeyRouter.staysInSidebar(shortcut) || KeyRouter.match(event, keys: config.keys) != nil { return false }
+        sidebarHasKeys = false
+        return true
     }
 
     /// The single dispatch path for app actions (menus, and surfaces through the menus).
