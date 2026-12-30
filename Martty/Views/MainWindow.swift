@@ -61,6 +61,7 @@ struct WorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .containerShape(detailShape)
+            .background(SidebarAnimations(milliseconds: model.config.sidebarAnimationMilliseconds))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 if !model.changesVisible { detailWidth = width }
             }
@@ -206,6 +207,46 @@ struct WorkspaceView: View {
         case .tab: "Close Tab"
         case .terminal(let terminal): controller.layout.locate(terminal: terminal) == nil ? "Close" : "Close Pane"
         case nil: ""
+        }
+    }
+}
+
+/// SwiftUI requests the slide, but AppKit takes its duration from each split item's collapse animation.
+struct SidebarAnimations: NSViewRepresentable {
+    let milliseconds: Double
+
+    func makeNSView(context: Context) -> AnimationView { AnimationView() }
+
+    func updateNSView(_ view: AnimationView, context: Context) {
+        view.duration = milliseconds / 1000
+    }
+
+    final class AnimationView: NSView {
+        var duration: TimeInterval = 0 {
+            didSet {
+                if duration != oldValue { apply() }
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { apply() }
+        }
+
+        private func apply() {
+            let animation = CABasicAnimation()
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            // At the time of writing (2026-12-30), SwiftUI on macOS 27.2.1 nests the detail inside two split views and uses their controllers as delegates.
+            var ancestor = superview
+            while let view = ancestor {
+                if let controller = (view as? NSSplitView)?.delegate as? NSSplitViewController {
+                    for item in controller.splitViewItems where item.behavior == .sidebar || item.behavior == .inspector {
+                        item.animations["collapsed"] = animation
+                    }
+                }
+                ancestor = view.superview
+            }
         }
     }
 }

@@ -24,6 +24,7 @@ struct AppConfigTests {
         #expect(defaults.newTabCommand == [])
         #expect(defaults.notifications)
         #expect(defaults.sidebarWidth == 312)
+        #expect(defaults.sidebarAnimationMilliseconds == 250)
         #expect(defaults.keys.count == Action.allCases.count)
         #expect(defaults.keys[.closeSpace] == (try Shortcut(parsing: "cmd+shift+backspace")))
         #expect(defaults.keys[.nextSpace] == (try Shortcut(parsing: "ctrl+cmd+down")))
@@ -59,6 +60,19 @@ struct AppConfigTests {
         #expect(!config.notifications)
         #expect(config.sidebarWidth == 300.5)
         #expect(try parse("sidebar_width = 200").sidebarWidth == 200)
+    }
+
+    @Test func sidebarAnimationDuration() throws {
+        #expect(try parse("sidebar_animations = 0").sidebarAnimationMilliseconds == 0)
+        #expect(try parse("sidebar_animations = 400").sidebarAnimationMilliseconds == 400)
+        #expect(try parse("sidebar_animations = 125.5").sidebarAnimationMilliseconds == 125.5)
+    }
+
+    @Test(arguments: ["-1", "nan", "inf", "true", #""fast""#])
+    func invalidSidebarAnimationDuration(value: String) {
+        let problem = error("notifications = false\nsidebar_animations = \(value)")
+        #expect(problem?.line == 2)
+        #expect(problem?.message.contains("sidebar_animations") == true)
     }
 
     @Test func badShortcutNamesItsLine() {

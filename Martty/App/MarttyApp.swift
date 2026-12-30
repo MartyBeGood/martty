@@ -167,10 +167,14 @@ final class AppModel {
         guard let controller else { return }
         let layout = controller.layout
         switch action {
-        case .toggleSidebar:
-            columnVisibility = columnVisibility == .all ? .detailOnly : .all
-        case .toggleChanges:
-            changesVisible.toggle()
+        case .toggleSidebar, .toggleChanges:
+            withAnimation(.easeInOut(duration: config.sidebarAnimationMilliseconds / 1000)) {
+                if action == .toggleSidebar {
+                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                } else {
+                    changesVisible.toggle()
+                }
+            }
         case .renameTab:
             renaming = layout.focusedTab.map { .tab($0.id) }
         case .renameSpace:

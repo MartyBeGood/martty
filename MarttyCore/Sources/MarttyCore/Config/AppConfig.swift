@@ -49,6 +49,8 @@ public struct AppConfig: Equatable, Sendable {
     public var newTabCommand: [String]
     public var notifications: Bool
     public var sidebarWidth: Double
+    /// Slide duration for both sidebars in milliseconds. Zero disables animation.
+    public var sidebarAnimationMilliseconds: Double
     public var keys: [Action: Shortcut]
 
     public static let defaults: AppConfig = {
@@ -60,7 +62,7 @@ public struct AppConfig: Equatable, Sendable {
             .renameTab: "cmd+shift+r", .renameSpace: "cmd+shift+e", .commandPalette: "cmd+k", .toggleSidebar: "cmd+b",
             .pinTab: "cmd+shift+p", .toggleChanges: "cmd+shift+g",
         ]
-        return AppConfig(newTabCommand: [], notifications: true, sidebarWidth: 312, keys: keys.mapValues { try! Shortcut(parsing: $0) })
+        return AppConfig(newTabCommand: [], notifications: true, sidebarWidth: 312, sidebarAnimationMilliseconds: 250, keys: keys.mapValues { try! Shortcut(parsing: $0) })
     }()
 
     /// Reads config.toml; settings it leaves out keep their defaults and a shortcut of `""` unbinds its action.
@@ -92,6 +94,12 @@ public struct AppConfig: Equatable, Sendable {
         if let value = table["sidebar_width"] {
             guard let width = value.double ?? value.int.map(Double.init) else { throw fail("sidebar_width must be a number", key: "sidebar_width") }
             config.sidebarWidth = width
+        }
+        if let value = table["sidebar_animations"] {
+            guard let milliseconds = value.double ?? value.int.map(Double.init), milliseconds.isFinite, milliseconds >= 0 else {
+                throw fail("sidebar_animations must be a nonnegative finite number of milliseconds", key: "sidebar_animations")
+            }
+            config.sidebarAnimationMilliseconds = milliseconds
         }
         if let value = table["keys"] {
             guard let keys = value.table else { throw fail("keys must be a table", key: "keys") }
