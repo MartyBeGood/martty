@@ -225,18 +225,7 @@ struct SidebarView: View {
                             InsertionLine(drop: .after)
                         }
                     }
-                    .background {
-                        SidebarSelectionStyle()
-                        if row.id == selected {
-                            Capsule().fill(ink.opacity(0.13))
-                                .glassEffect(.regular, in: Capsule())
-                                .overlay(Capsule().strokeBorder(ink.opacity(0.18), lineWidth: 0.5))
-                                .clipShape(Capsule())
-                                .padding(.leading, -4)
-                                .padding(.trailing, -8)
-                                .padding(.vertical, -3)
-                        }
-                    }
+                    .modifier(SidebarRowHighlight(selected: row.id == selected, ink: ink))
                     .tag(row.id)
             }
         } header: {
@@ -491,6 +480,34 @@ extension SidebarRow.Kind {
         case .child, .unsorted: true
         case .tab, .agent: false
         }
+    }
+}
+
+private struct SidebarRowHighlight: ViewModifier {
+    let selected: Bool
+    let ink: Color
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                SidebarSelectionStyle()
+                Group {
+                    if selected {
+                        Capsule().fill(ink.opacity(0.13))
+                            .glassEffect(.regular, in: Capsule())
+                            .overlay(Capsule().strokeBorder(ink.opacity(0.18), lineWidth: 0.5))
+                            .clipShape(Capsule())
+                    } else if hovering {
+                        Capsule().fill(ink.opacity(0.04))
+                    }
+                }
+                .padding(.leading, -4)
+                .padding(.trailing, -8)
+                .padding(.vertical, -3)
+                .allowsHitTesting(false)
+            }
+            .onHover { hovering = $0 }
     }
 }
 
