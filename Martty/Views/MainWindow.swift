@@ -22,7 +22,7 @@ struct MainWindow: View {
     }
 }
 
-private struct WorkspaceView: View {
+struct WorkspaceView: View {
     @Bindable var model: AppModel
     @State private var review = ReviewPanelModel()
     @AppStorage("review.width") private var reviewWidth = 0.0
@@ -73,10 +73,11 @@ private struct WorkspaceView: View {
                 if !review.maximized { model.changesVisible = $0 }
             })) {
                 ChangesPanel(controller: controller, model: review)
-                    .inspectorColumnWidth(min: 290, ideal: max(290, reviewWidth > 0 ? reviewWidth : detailWidth / 2), max: 4000)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                         if model.changesVisible, !review.maximized, width >= 290 { reviewWidth = width }
                     }
+                    // Keep the width modifier outermost so SwiftUI installs a resizable inspector.
+                    .inspectorColumnWidth(min: 290, ideal: max(290, reviewWidth > 0 ? reviewWidth : detailWidth / 2), max: 4000)
             }
             .onChange(of: model.changesVisible) { _, visible in
                 if visible {
