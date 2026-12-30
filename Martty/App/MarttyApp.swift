@@ -15,6 +15,7 @@ struct MarttyApp: App {
         Window("Martty", id: "main") {
             MainWindow(model: model)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 800)
         .commands { AppCommands(model: model) }
     }

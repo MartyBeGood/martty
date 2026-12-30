@@ -26,6 +26,7 @@ struct WorkspaceView: View {
     @Bindable var model: AppModel
     @State private var review = ReviewPanelModel()
     @AppStorage("review.width") private var reviewWidth = 0.0
+    @State private var sidebarWidth: CGFloat?
     @State private var detailWidth = 900.0
     @State private var windowCorners = RectangleCornerRadii()
     let controller: WorkspaceController
@@ -37,13 +38,14 @@ struct WorkspaceView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $model.columnVisibility) {
             SidebarView(model: model, controller: controller)
-                .navigationSplitViewColumnWidth(min: 160, ideal: model.config.sidebarWidth, max: 480)
-                .toolbar {
-                    // Hidden with the sidebar, where it would go to the toolbar's overflow on the right; the detail column shows it on the left instead.
-                    if model.columnVisibility != .detailOnly {
-                        ToolbarItem { newSpaceMenu }
-                    }
+                .safeAreaInset(edge: .bottom, spacing: 0) { newSpaceMenu }
+                .belowWorkspaceTitleBar()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if width > 0, model.columnVisibility != .detailOnly { sidebarWidth = width }
                 }
+                .toolbar(removing: .sidebarToggle)
+                // Keep the width modifier outermost: SwiftUI ignores it inside toolbar(removing:).
+                .navigationSplitViewColumnWidth(min: 160, ideal: model.config.sidebarWidth, max: 480)
         } detail: {
             VStack(spacing: 0) {
                 if case let problems = model.problems, !problems.isEmpty {
@@ -70,10 +72,12 @@ struct WorkspaceView: View {
                     ChangesPanel(controller: controller, model: review).background(.background)
                 }
             }
+            .belowWorkspaceTitleBar()
             .inspector(isPresented: Binding(get: { model.changesVisible && !review.maximized }, set: {
                 if !review.maximized { model.changesVisible = $0 }
             })) {
                 ChangesPanel(controller: controller, model: review)
+                    .belowWorkspaceTitleBar()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                         if model.changesVisible, !review.maximized, width >= 290 { reviewWidth = width }
                     }
@@ -95,20 +99,15 @@ struct WorkspaceView: View {
                     review.returnFocus = nil
                 }
             }
-            .toolbar {
-                if model.columnVisibility == .detailOnly {
-                    ToolbarItem(placement: .navigation) { newSpaceMenu }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        model.trigger(.toggleChanges)
-                    } label: {
-                        Label("Changes", systemImage: "sidebar.right")
-                    }
-                    .help("Changes")
-                }
-            }
         }
+        .overlay(alignment: .top) {
+            WorkspaceTitleBar(
+                model: model, controller: controller, sidebarWidth: sidebarWidth ?? model.config.sidebarWidth,
+                paneVisible: !review.maximized && controller.visibleTerminal != nil
+            )
+            .disabled(model.paletteOpen || model.renaming != nil)
+        }
+        .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
             if model.paletteOpen {
                 CommandPaletteView(model: model, controller: controller)
@@ -159,8 +158,13 @@ struct WorkspaceView: View {
                     .disabled(machine.state != "connected")
             }
         } label: {
-            Label("New Space", systemImage: "plus")
+            Label("New Space", systemImage: "plus.rectangle.on.folder")
         }
+        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(10)
     }
 
     /// The Terminals whose surfaces stay: the focused Space's Panes and the viewed Child.

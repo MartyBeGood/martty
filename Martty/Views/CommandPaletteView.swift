@@ -65,7 +65,11 @@ struct CommandPaletteView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
         .shadow(radius: 20)
-        .onAppear { focused = true }
+        .task {
+            // A mouse action can finish changing the window's first responder after onAppear.
+            await Task.yield()
+            if !Task.isCancelled { focused = true }
+        }
         .onChange(of: focused) { _, isFocused in
             if !isFocused { model.paletteOpen = false }
         }

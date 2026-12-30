@@ -100,6 +100,6 @@ extension TitleStrip where Leading == EmptyView, Trailing == EmptyView {
 
 /// A Terminal's title as its sidebar row shows it.
 @MainActor
-private func terminalTitle(_ address: String, controller: WorkspaceController) -> String {
+func terminalTitle(_ address: String, controller: WorkspaceController) -> String {
     controller.store.terminals[address].map(Naming.terminalRowTitle) ?? address
 }
