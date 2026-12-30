@@ -39,6 +39,35 @@ struct SidebarTests {
         #expect(!result[0].rows[0].isFocused)
     }
 
+    @Test func machineGroupsKeepSpaceOrderAndExcludeUnsorted() {
+        let layout = layout(
+            .addSpace(id: s1, machine: "devbox", tab: b1, terminal: "devbox/t1"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "t2"),
+            .addSpace(id: s3, machine: "devbox", tab: b3, terminal: "devbox/t3")
+        )
+        let machines = SidebarMachine.groups(in: sections(layout, store(info("t4"))))
+        #expect(machines.map(\.id) == [nil, "devbox"])
+        #expect(machines.map { $0.sections.compactMap(\.space) } == [[s2], [s1, s3]])
+    }
+
+    @Test func splitIconFollowsFocusedProgramEvenWhenRenamed() {
+        let layout = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .renameTab(b1, "web & worker")
+        )
+        var editor = info("t2")
+        editor.foregroundName = "nvim"
+        var agent = info("t1", status: "done")
+        agent.status?.app = "codex"
+        let snapshot = store(agent, editor)
+        let row = sections(layout, snapshot)[0].rows[0]
+        #expect(row.icon == .neovim)
+        #expect(row.paneCount == 2)
+        #expect(row.directory == nil)
+        #expect(groups(layout, snapshot)[0].rows[0].icon == .openAI)
+    }
+
     @Test func tabRowsCarryTheMostUrgentStatus() {
         let layout = layout(
             .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),

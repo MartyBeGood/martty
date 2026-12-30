@@ -36,6 +36,34 @@ public struct SidebarSection: Sendable, Equatable, Identifiable {
     public let agentCount: Int
 }
 
+/// Space sections in display order. Unsorted can contain terminals from several machines and stays separate.
+public struct SidebarMachine: Identifiable, Sendable {
+    public let id: String?
+    public let sections: [SidebarSection]
+
+    public static func groups(in sections: [SidebarSection]) -> [Self] {
+        let grouped = Dictionary(grouping: sections.filter { $0.space != nil }, by: \.machine)
+        return grouped.keys.sorted { ($0 ?? "") < ($1 ?? "") }.map {
+            Self(id: $0, sections: grouped[$0]!)
+        }
+    }
+}
+
+public enum SidebarIcon: Sendable, Equatable {
+    case terminal, neovim, openAI, claude, agent
+
+    init(_ info: TerminalInfo?) {
+        let program = info?.foregroundName ?? info?.argv.first
+        let name = info?.status?.app ?? program?.split(separator: "/").last.map(String.init)
+        switch name?.lowercased() {
+        case "nvim", "neovim": self = .neovim
+        case "codex", "codex-cli", "chatgpt": self = .openAI
+        case "claude", "claude-code": self = .claude
+        default: self = info?.status == nil ? .terminal : .agent
+        }
+    }
+}
+
 public struct SidebarRow: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
         case tab(TabID)
@@ -51,6 +79,8 @@ public struct SidebarRow: Sendable, Equatable, Identifiable {
     public let status: AgentStatus?
     public let depth: Int
     public let isFocused: Bool
+    public var icon: SidebarIcon = .terminal
+    public var paneCount: Int = 1
     /// The row's Terminal's directory, shown after the title (`Naming.rowDirectory`); nil for Agents and Agent rows.
     public var directory: String? = nil
     /// Where an Agent row's Terminal lives ("Space › Tab" or "Unsorted"); nil for other rows.
@@ -161,7 +191,8 @@ public func sidebar(
                 title: Naming.tabName(tab, terminals: store.terminals),
                 status: statuses.max { $0.urgency < $1.urgency }, depth: 0,
                 isFocused: layout.focusedSpace == space.id && space.focusedTab == tab.id && viewed == nil,
-                directory: store.terminals[tab.focusedTerminal].flatMap(directory)
+                icon: SidebarIcon(store.terminals[tab.focusedTerminal]), paneCount: tabTerminals.count,
+                directory: tab.name == nil ? store.terminals[tab.focusedTerminal].flatMap(directory) : nil
             ))
             var visited = Set(tabTerminals)
             func descend(_ address: String, depth: Int) {
@@ -172,7 +203,7 @@ public func sidebar(
                         rows.append(SidebarRow(
                             id: "child:\(child.address)", kind: .child(terminal: child.address, parentTab: tab.id),
                             title: Naming.terminalRowTitle(child), status: childStatus, depth: depth, isFocused: child.address == viewed,
-                            directory: directory(child)
+                            icon: SidebarIcon(child), directory: directory(child)
                         ))
                     }
                     descend(child.address, depth: depth + 1)
@@ -201,7 +232,7 @@ public func sidebar(
             rows.append(SidebarRow(
                 id: "unsorted:\(info.address)", kind: .unsorted(terminal: info.address), title: Naming.terminalRowTitle(info),
                 status: shownStatus(info, isChild: isChild(info.address, layout: layout, store: store)), depth: depth, isFocused: false,
-                directory: directory(info)
+                icon: SidebarIcon(info), directory: directory(info)
             ))
             for child in children[info.address] ?? [] where unsortedAddresses.contains(child.address) { add(child, depth: depth + 1) }
         }
@@ -229,7 +260,7 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
                 if tab.pinned {
                     pinned.append(SidebarRow(
                         id: "pinned:\(id.raw)", kind: .tab(id), title: place, status: row.status, depth: 0, isFocused: row.isFocused,
-                        directory: row.directory
+                        icon: row.icon, paneCount: row.paneCount, directory: row.directory
                     ))
                 }
                 shown += tab.root.terminals.map { ($0, place, nil) }
@@ -256,7 +287,7 @@ public func sidebarGroups(layout: Layout, store: TerminalStore, sections: [Sideb
         else { return nil }
         let row = SidebarRow(
             id: "agent:\(info.address)", kind: .agent(terminal: info.address), title: Naming.terminalRowTitle(info),
-            status: status, depth: 0, isFocused: false, subtitle: entry.place, childTab: entry.childTab
+            status: status, depth: 0, isFocused: false, icon: SidebarIcon(info), subtitle: entry.place, childTab: entry.childTab
         )
         return (row, index)
     }

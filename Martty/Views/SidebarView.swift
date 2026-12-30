@@ -108,6 +108,8 @@ private struct RowDropTarget: ViewModifier {
 }
 
 struct SidebarView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { colorScheme == .dark ? .white : .black }
     @Bindable var model: AppModel
     let controller: WorkspaceController
     /// Folded section ids, separated by spaces.
@@ -123,10 +125,16 @@ struct SidebarView: View {
     @State private var hoveredHeader: String?
 
     var body: some View {
+        let sections = controller.sidebarSections
+        let selected = selection.wrappedValue
         List(selection: selection) {
-            ForEach(controller.sidebarGroups + controller.sidebarSections) { section in
-                sectionView(section)
+            ForEach(controller.sidebarGroups) { sectionView($0, selected: selected) }
+            ForEach(SidebarMachine.groups(in: sections)) { machine in
+                machineHeader(machine)
+                    .selectionDisabled()
+                ForEach(machine.sections) { sectionView($0, selected: selected) }
             }
+            ForEach(sections.filter(\.isUnsorted)) { sectionView($0, selected: selected) }
         }
         .listStyle(.sidebar)
         .focused($listFocused)
@@ -207,14 +215,26 @@ struct SidebarView: View {
         )
     }
 
-    private func sectionView(_ section: SidebarSection) -> some View {
+    private func sectionView(_ section: SidebarSection, selected: String?) -> some View {
         Section(isExpanded: expanded(section.id)) {
             ForEach(section.rows) { row in
-                rowView(row, in: section)
+                rowView(row, in: section, selected: row.id == selected)
                     .overlay(alignment: .bottom) {
                         // A Space dropped after this one lands past its Tabs, so its last row draws that line.
                         if let space = section.space, row.id == section.rows.last?.id, hovered?.row == "space:\(space.raw)", hovered?.drop == .after {
                             InsertionLine(drop: .after)
+                        }
+                    }
+                    .background {
+                        SidebarSelectionStyle()
+                        if row.id == selected {
+                            Capsule().fill(ink.opacity(0.13))
+                                .glassEffect(.regular, in: Capsule())
+                                .overlay(Capsule().strokeBorder(ink.opacity(0.18), lineWidth: 0.5))
+                                .clipShape(Capsule())
+                                .padding(.leading, -4)
+                                .padding(.trailing, -8)
+                                .padding(.vertical, -3)
                         }
                     }
                     .tag(row.id)
@@ -230,12 +250,13 @@ struct SidebarView: View {
                             hoveredHeader = nil
                         }
                     }
-                    .contextMenu { spaceMenu(space) }
+                    .contextMenu { spaceMenu(space, machine: section.machine) }
                     .dragSource(.space(space), title: section.title, model: model)
                     // Folded or empty, the header itself draws the line after the Space.
                     .modifier(RowDropTarget(model: model, shown: hover("space:\(space.raw)"), drawsAfter: section.rows.isEmpty || !expanded(section.id).wrappedValue) { item, y in
                         switch item {
-                        case .space(let dragged): dragged == space ? nil : y < 0.5 ? .before : .after
+                        case .space(let dragged):
+                            dragged != space && controller.layout.spaces.contains { $0.id == dragged && $0.machine == section.machine } ? (y < 0.5 ? .before : .after) : nil
                         case .pane(let pane): controller.canMove(pane: pane, to: space) ? .onto : nil
                         case .tab: nil
                         }
@@ -252,14 +273,17 @@ struct SidebarView: View {
         }
     }
 
-    private func spaceMenu(_ space: SpaceID) -> some View {
-        let index = controller.layout.spaces.firstIndex { $0.id == space }
+    private func spaceMenu(_ space: SpaceID, machine: String?) -> some View {
+        let spaces = controller.layout.spaces.filter { $0.machine == machine }
+        let index = spaces.firstIndex { $0.id == space } ?? 0
+        let previous = spaces.prefix(index).last
+        let next = spaces.dropFirst(index + 1).first
         return Group {
             Button("Rename") { model.renaming = .space(space) }
-            Button("Move Up") { index.map { controller.move(space: space, to: $0 - 1) } }
-                .disabled(index == nil || index == 0)
-            Button("Move Down") { index.map { controller.move(space: space, to: $0 + 1) } }
-                .disabled(index == nil || index == controller.layout.spaces.count - 1)
+            Button("Move Up") { if let previous { moveSpace(space, relativeTo: previous.id, after: false) } }
+                .disabled(previous == nil)
+            Button("Move Down") { if let next { moveSpace(space, relativeTo: next.id, after: true) } }
+                .disabled(next == nil)
             Button("Close") { model.requestClose(.space(space)) }
         }
     }
@@ -343,20 +367,30 @@ struct SidebarView: View {
         )
     }
 
-    @ViewBuilder
+    private func machineHeader(_ machine: SidebarMachine) -> some View {
+        let disconnected = machine.sections.first?.isDisconnected == true
+        let title = machine.id ?? "This Mac"
+        return HStack(spacing: 10) {
+            Image(systemName: machine.id == nil ? "laptopcomputer" : "server.rack")
+                .frame(width: 18)
+                .padding(.leading, 4)
+            Text(title).lineLimit(1)
+            if disconnected { Image(systemName: "wifi.slash") }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(ink.opacity(disconnected ? 0.45 : 0.76))
+        .padding(.top, machine.id == nil ? 0 : 14)
+        .help(disconnected ? "\(title) disconnected" : title)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     private func header(_ section: SidebarSection) -> some View {
         HStack(spacing: 6) {
             Text(section.title)
-                .fontWeight(.semibold)
+                .padding(.leading, 6)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ink.opacity(0.55))
                 .lineLimit(1)
-            if let machine = section.machine {
-                Text(machine)
-                    .font(.caption)
-                    .padding(.horizontal, 5)
-                    .background(.quaternary, in: Capsule())
-                    .opacity(section.isDisconnected ? 0.4 : 1)
-                    .help(section.isDisconnected ? "disconnected" : machine)
-            }
             Spacer()
             if !expanded(section.id).wrappedValue, section.agentCount > 0 {
                 Text("\(section.agentCount)")
@@ -375,9 +409,9 @@ struct SidebarView: View {
         }
     }
 
-    private func rowView(_ row: SidebarRow, in section: SidebarSection) -> some View {
+    private func rowView(_ row: SidebarRow, in section: SidebarSection, selected: Bool) -> some View {
         let pinned = section.id == "pinned"
-        return rowContent(row, pinned: pinned)
+        return rowContent(row, pinned: pinned, selected: selected)
             .contextMenu {
                 if case .tab(let tab) = row.kind {
                     if pinned {
@@ -390,8 +424,8 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func rowContent(_ row: SidebarRow, pinned: Bool) -> some View {
-        let content = rowBody(row)
+    private func rowContent(_ row: SidebarRow, pinned: Bool, selected: Bool) -> some View {
+        let content = rowBody(row, selected: selected)
         // Only Tab rows in a Space's section reorder; Pinned and Agents rows repeat them.
         if !pinned, case .tab(let tab) = row.kind, let space = controller.layout.spaces.first(where: { $0.tabs.contains { $0.id == tab } }) {
             content
@@ -406,21 +440,26 @@ struct SidebarView: View {
         }
     }
 
-    private func rowBody(_ row: SidebarRow) -> some View {
-        HStack(spacing: 6) {
+    private func rowBody(_ row: SidebarRow, selected: Bool) -> some View {
+        HStack(spacing: 5) {
+            SidebarProgramIcon(row: row)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(row.title)
-                        .lineLimit(1)
-                        .foregroundStyle(row.kind.isNested ? .secondary : .primary)
-                        .layoutPriority(1)
-                    if let directory = row.directory {
-                        Text(directory)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.tertiary)
-                    }
+                let title = Text(row.title).foregroundStyle(ink.opacity(selected ? 1 : row.kind.isNested ? 0.6 : 0.76))
+                let directory = Text(row.directory.map { " " + $0 } ?? "").foregroundStyle(ink.opacity(0.48))
+                let label = Text("\(title)\(directory)").font(.system(size: 13, weight: .regular)).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    label
+                    label.hidden()
+                        .overlay(alignment: .leading) { label.fixedSize() }
+                        .mask {
+                            HStack(spacing: 0) {
+                                Rectangle()
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 18)
+                            }
+                        }
                 }
+                .help(row.title + (row.directory.map { " " + $0 } ?? ""))
                 if let subtitle = row.subtitle {
                     Text(subtitle)
                         .font(.caption)
@@ -428,12 +467,11 @@ struct SidebarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
-            StatusGlyph(status: row.status)
-                .frame(width: 14)
+            Spacer(minLength: 0)
         }
         .padding(.leading, Double(row.depth) * 12)
-        .padding(.vertical, 3)
+        .frame(minHeight: 24)
+        .padding(.leading, 4)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded {
             // Selecting an Unsorted Terminal only highlights it; a click opens it.
@@ -454,4 +492,24 @@ extension SidebarRow.Kind {
         case .tab, .agent: false
         }
     }
+}
+
+/// Keep the list's native keyboard selection while the row draws its own glass highlight.
+private struct SidebarSelectionStyle: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            var ancestor = superview
+            while let view = ancestor {
+                if let table = view as? NSTableView {
+                    table.selectionHighlightStyle = .none
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
 }

@@ -1014,6 +1014,26 @@ struct WorkspaceControllerTests {
 
     // MARK: Focus, perform, status
 
+    @Test func spaceShortcutsFollowMachineGroupsAndWrap() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(
+            .addSpace(id: s1, machine: "devbox", tab: b1, terminal: "devbox/a"),
+            .addSpace(id: s2, machine: nil, tab: b2, terminal: "b"),
+            .addSpace(id: s3, machine: "devbox", tab: b3, terminal: "devbox/c")
+        )
+        try await harness.start(doc: doc, snapshot: [live("devbox/a"), live("b"), live("devbox/c")])
+        let controller = harness.controller
+        await controller.perform(.nextSpace)
+        #expect(controller.layout.focusedSpace == s2)
+        await controller.perform(.nextSpace)
+        #expect(controller.layout.focusedSpace == s1)
+        await controller.perform(.prevSpace)
+        #expect(controller.layout.focusedSpace == s2)
+        await controller.perform(.prevSpace)
+        #expect(controller.layout.focusedSpace == s3)
+    }
+
     @Test func performMovesFocusAndWraps() async throws {
         let harness = Harness()
         defer { harness.stop() }

@@ -23,7 +23,7 @@ struct AppConfigTests {
         let defaults = AppConfig.defaults
         #expect(defaults.newTabCommand == [])
         #expect(defaults.notifications)
-        #expect(defaults.sidebarWidth == 240)
+        #expect(defaults.sidebarWidth == 312)
         #expect(defaults.keys.count == Action.allCases.count)
         #expect(defaults.keys[.closeSpace] == (try Shortcut(parsing: "cmd+shift+backspace")))
         #expect(defaults.keys[.nextSpace] == (try Shortcut(parsing: "ctrl+cmd+down")))

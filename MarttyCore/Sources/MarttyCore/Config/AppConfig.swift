@@ -60,7 +60,7 @@ public struct AppConfig: Equatable, Sendable {
             .renameTab: "cmd+shift+r", .renameSpace: "cmd+shift+e", .commandPalette: "cmd+k", .toggleSidebar: "cmd+b",
             .pinTab: "cmd+shift+p", .toggleChanges: "cmd+shift+g",
         ]
-        return AppConfig(newTabCommand: [], notifications: true, sidebarWidth: 240, keys: keys.mapValues { try! Shortcut(parsing: $0) })
+        return AppConfig(newTabCommand: [], notifications: true, sidebarWidth: 312, keys: keys.mapValues { try! Shortcut(parsing: $0) })
     }()
 
     /// Reads config.toml; settings it leaves out keep their defaults and a shortcut of `""` unbinds its action.

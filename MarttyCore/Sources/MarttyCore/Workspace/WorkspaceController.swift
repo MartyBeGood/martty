@@ -237,9 +237,10 @@ public final class WorkspaceController {
             let step = action == .nextTab ? 1 : -1
             focus(tab: space.tabs[(index + step + space.tabs.count) % space.tabs.count].id)
         case .nextSpace, .prevSpace:
-            guard let index = layout.spaces.firstIndex(where: { $0.id == layout.focusedSpace }) else { return }
+            let spaces = SidebarMachine.groups(in: sidebarSections).flatMap { $0.sections.compactMap(\.space) }
+            guard let index = spaces.firstIndex(where: { $0 == layout.focusedSpace }) else { return }
             let step = action == .nextSpace ? 1 : -1
-            focus(space: layout.spaces[(index + step + layout.spaces.count) % layout.spaces.count].id)
+            focus(space: spaces[(index + step + spaces.count) % spaces.count])
         case .focusLeft, .focusRight, .focusUp, .focusDown:
             let direction: Direction = switch action {
             case .focusLeft: .left
