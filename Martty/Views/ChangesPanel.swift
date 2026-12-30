@@ -4,6 +4,7 @@ import SwiftUI
 struct ChangesPanel: View {
     let controller: WorkspaceController
     @Bindable var model: ReviewPanelModel
+    let leadingInset: CGFloat
     @Environment(\.colorScheme) private var scheme
     @AppStorage("review.wrap") private var wrap = true
     @AppStorage("review.tree") private var tree = false
@@ -41,7 +42,10 @@ struct ChangesPanel: View {
                 }.disabled(model.editing)
             }
             .labelStyle(.iconOnly).buttonStyle(.borderless)
-            .padding(9)
+            .padding(.horizontal, 9)
+            .padding(.leading, leadingInset)
+            .frame(height: TitleBar.height)
+            .dragsWindow()
             if let snapshot = model.snapshot {
                 HStack(spacing: 8) {
                     let count = snapshot.files.filter { model.review.viewed[$0.path] != nil }.count

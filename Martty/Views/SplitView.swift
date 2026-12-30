@@ -6,6 +6,8 @@ struct SplitView: View {
     let node: SplitNode
     let path: [SplitStep]
     let tab: MarttyCore.Tab
+    /// Kept free for the window controls in the title bar of the top left Pane.
+    let leadingInset: CGFloat
     let model: AppModel
     let controller: WorkspaceController
     let cache: SurfaceCache
@@ -16,7 +18,7 @@ struct SplitView: View {
         switch node {
         case .pane(let terminal):
             PaneView(
-                address: terminal, isFocused: tab.focusedTerminal == terminal, showsFocus: tab.root.terminals.count > 1,
+                address: terminal, isFocused: tab.focusedTerminal == terminal, hasSiblings: tab.root.terminals.count > 1, leadingInset: leadingInset,
                 model: model, controller: controller, cache: cache
             )
             .overlay {
@@ -42,7 +44,7 @@ struct SplitView: View {
     }
 
     private func child(_ node: SplitNode, _ step: SplitStep) -> AnyView {
-        AnyView(SplitView(node: node, path: path + [step], tab: tab, model: model, controller: controller, cache: cache))
+        AnyView(SplitView(node: node, path: path + [step], tab: tab, leadingInset: step == .first ? leadingInset : 0, model: model, controller: controller, cache: cache))
     }
 
     private func divider(_ axis: MarttyCore.Axis, ratio: Double, total: Double) -> some View {

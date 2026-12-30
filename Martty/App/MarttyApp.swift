@@ -42,7 +42,7 @@ final class AppModel {
         let dismiss: () -> Void
     }
 
-    private(set) var startup = Startup.starting
+    var startup = Startup.starting
     private(set) var config = AppConfig.defaults
     var columnVisibility = NavigationSplitViewVisibility.all
     var changesVisible = false

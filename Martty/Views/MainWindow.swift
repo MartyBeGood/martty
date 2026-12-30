@@ -39,7 +39,9 @@ struct WorkspaceView: View {
         NavigationSplitView(columnVisibility: $model.columnVisibility) {
             SidebarView(model: model, controller: controller)
                 .safeAreaInset(edge: .bottom, spacing: 0) { newSpaceMenu }
-                .belowWorkspaceTitleBar()
+                // The column's own safe area is taller than the title bar.
+                .padding(.top, TitleBar.height)
+                .ignoresSafeArea(.container, edges: .top)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                     if width > 0, model.columnVisibility != .detailOnly { sidebarWidth = width }
                 }
@@ -48,16 +50,25 @@ struct WorkspaceView: View {
                 .navigationSplitViewColumnWidth(min: 160, ideal: model.config.sidebarWidth, max: 480)
         } detail: {
             VStack(spacing: 0) {
-                if case let problems = model.problems, !problems.isEmpty {
+                let problems = model.problems
+                // The first row meets the window controls once the sidebar is collapsed.
+                let paneInset = problems.isEmpty ? leadingInset : 0
+                if !problems.isEmpty {
                     ProblemBanner(problems: problems)
+                        .padding(.leading, leadingInset)
+                        .frame(minHeight: TitleBar.height)
+                        .dragsWindow()
                     Divider()
                 }
                 if let child = controller.viewedChild {
-                    ViewedChildView(child: child, model: model, controller: controller, cache: cache)
+                    ViewedChildView(child: child, leadingInset: paneInset, model: model, controller: controller, cache: cache)
                         .id(child)
                 } else if let tab = controller.layout.focusedTab {
-                    SplitView(node: tab.root, path: [], tab: tab, model: model, controller: controller, cache: cache)
+                    SplitView(node: tab.root, path: [], tab: tab, leadingInset: paneInset, model: model, controller: controller, cache: cache)
                 } else {
+                    Color.clear
+                        .frame(height: TitleBar.height)
+                        .dragsWindow()
                     ContentUnavailableView("No Space", systemImage: "rectangle.split.2x1", description: Text("Start one from the sidebar or the Space menu."))
                 }
             }
@@ -69,15 +80,15 @@ struct WorkspaceView: View {
             }
             .overlay {
                 if model.changesVisible && review.maximized {
-                    ChangesPanel(controller: controller, model: review).background(.background)
+                    ChangesPanel(controller: controller, model: review, leadingInset: leadingInset).background(.background)
                 }
             }
-            .belowWorkspaceTitleBar()
+            .ignoresSafeArea(.container, edges: .top)
             .inspector(isPresented: Binding(get: { model.changesVisible && !review.maximized }, set: {
                 if !review.maximized { model.changesVisible = $0 }
             })) {
-                ChangesPanel(controller: controller, model: review)
-                    .belowWorkspaceTitleBar()
+                ChangesPanel(controller: controller, model: review, leadingInset: 0)
+                    .ignoresSafeArea(.container, edges: .top)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                         if model.changesVisible, !review.maximized, width >= 290 { reviewWidth = width }
                     }
@@ -100,12 +111,13 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .overlay(alignment: .top) {
-            WorkspaceTitleBar(
-                model: model, controller: controller, sidebarWidth: sidebarWidth ?? model.config.sidebarWidth,
-                paneVisible: !review.maximized && controller.visibleTerminal != nil
-            )
-            .disabled(model.paletteOpen || model.renaming != nil)
+        .overlay(alignment: .topLeading) {
+            SidebarTitleBar(model: model, sidebarWidth: sidebarWidth ?? model.config.sidebarWidth)
+                .disabled(model.paletteOpen || model.renaming != nil)
+        }
+        // The detail column can report square corners until the window first loses focus. Measured inside ignoresSafeArea, which reaches the top corners.
+        .onGeometryChange(for: RectangleCornerRadii.self) { $0.concentricCornerRadii ?? .init() } action: {
+            windowCorners = $0
         }
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
@@ -120,10 +132,6 @@ struct WorkspaceView: View {
             }
         }
         .navigationTitle(title)
-        // The detail column can report square corners until the window first loses focus.
-        .onGeometryChange(for: RectangleCornerRadii.self) { $0.concentricCornerRadii ?? .init() } action: {
-            windowCorners = $0
-        }
         .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
             // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
             guard !editing, let terminal = controller.visibleTerminal else { return }
@@ -143,10 +151,17 @@ struct WorkspaceView: View {
         }
     }
 
+    private var leadingInset: CGFloat {
+        model.columnVisibility == .detailOnly ? TitleBar.collapsedInset : 0
+    }
+
     private var detailShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            bottomLeadingRadius: model.columnVisibility == .detailOnly ? windowCorners.bottomLeading : 0,
-            bottomTrailingRadius: model.changesVisible ? 0 : windowCorners.bottomTrailing
+        let collapsed = model.columnVisibility == .detailOnly
+        return UnevenRoundedRectangle(
+            topLeadingRadius: collapsed ? windowCorners.topLeading : 0,
+            bottomLeadingRadius: collapsed ? windowCorners.bottomLeading : 0,
+            bottomTrailingRadius: model.changesVisible ? 0 : windowCorners.bottomTrailing,
+            topTrailingRadius: model.changesVisible ? 0 : windowCorners.topTrailing
         )
     }
 
