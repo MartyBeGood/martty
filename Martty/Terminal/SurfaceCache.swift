@@ -21,6 +21,7 @@ final class SurfaceCache {
         if let surface = surfaces[address] { return surface }
         let surface = runtime.makeSurface(command: command(address), workingDirectory: nil)
         surface.onChildExited = { [weak controller] _ in controller?.paneExited(terminal: address) }
+        surface.onCommandFinished = { [weak controller] in controller?.commandFinished(terminal: address) }
         surface.onFocus = { [weak controller] in controller?.focus(terminal: address) }
         surface.isAppShortcut = isAppShortcut
         surfaces[address] = surface

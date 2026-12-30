@@ -19,6 +19,8 @@ public struct ChangesTrigger: Sendable, Equatable {
     public let target: ChangesTarget?
     /// The status words of the viewed Child, else of the focused Tab's Terminals in tree order.
     public let statuses: [String?]
+    /// How many commands the shells of those same Terminals have finished.
+    public let commandsFinished: [Int]
 }
 
 public enum ChangesState: Sendable, Equatable {

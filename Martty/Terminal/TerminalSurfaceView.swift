@@ -12,6 +12,8 @@ private let log = Logger(subsystem: "local.martty", category: "surface")
 final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     var onChildExited: ((_ exitCode: UInt32) -> Void)?
     var onTitleChange: ((String) -> Void)?
+    /// The shell reported that a command ended (OSC 133 C, then D).
+    var onCommandFinished: (() -> Void)?
     var onFocus: (() -> Void)?
     /// Returns true for keys the app handles; those go to the main menu and never reach Ghostty.
     var isAppShortcut: ((NSEvent) -> Bool)?
@@ -117,6 +119,8 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     // MARK: Called by GhosttyRuntime on the main actor
 
     func titleDidChange(_ title: String) { onTitleChange?(title) }
+
+    func commandDidFinish() { onCommandFinished?() }
 
     func childDidExit(_ exitCode: UInt32) { onChildExited?(exitCode) }
 

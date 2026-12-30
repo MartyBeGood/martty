@@ -23,6 +23,8 @@ public final class WorkspaceController {
     public private(set) var problem: String?
     /// Panes whose `hc attach` exited twice in one live period: they show a Reattach button.
     public private(set) var attachFailed: Set<String> = []
+    /// How many commands each Terminal's shell has reported finished, for `changesTrigger`.
+    private var commandsFinished: [String: Int] = [:]
     /// Called with a Terminal's new facts and its previous status word.
     public var onStatusChange: ((TerminalInfo, _ from: String?) -> Void)?
     /// Whether Martty is the frontmost app; the app keeps it current. Nothing counts as seen while it is false.
@@ -54,10 +56,10 @@ public final class WorkspaceController {
         return ChangesTarget(machine: info.machine, directory: directory, connected: connected)
     }
 
-    /// Changes when the changes panel should refresh: a new target, or a status change in the viewed Child, else in the focused Tab.
+    /// Changes when the changes panel should refresh: a new target, or a status change or finished command in the viewed Child, else in the focused Tab.
     public var changesTrigger: ChangesTrigger {
         let shown = viewedChild.map { [$0] } ?? layout.focusedTab?.root.terminals ?? []
-        return ChangesTrigger(target: changesTarget, statuses: shown.map { store.terminals[$0]?.status?.state })
+        return ChangesTrigger(target: changesTarget, statuses: shown.map { store.terminals[$0]?.status?.state }, commandsFinished: shown.map { commandsFinished[$0, default: 0] })
     }
 
     @ObservationIgnored private let reattachContinuation: AsyncStream<String>.Continuation
@@ -499,6 +501,11 @@ public final class WorkspaceController {
         } else {
             attachFailed.insert(terminal)
         }
+    }
+
+    /// A shown Terminal's shell ended a command, which may have changed its repository.
+    public func commandFinished(terminal: String) {
+        commandsFinished[terminal, default: 0] += 1
     }
 
     public func retryAttach(terminal: String) {

@@ -311,6 +311,30 @@ struct ChangesTargetTests {
         #expect(controller.changesTrigger.target?.directory == "/src/sub")
     }
 
+    @Test func triggerChangesWhenACommandFinishesInTheFocusedTab() async throws {
+        let harness = Harness()
+        defer { harness.stop() }
+        let doc = layout(
+            .addSpace(id: s1, machine: nil, tab: b1, terminal: "t1"),
+            .split(target: "t1", axis: .horizontal, newTerminal: "t2"),
+            .addTab(space: s1, tab: b2, terminal: "t3"),
+            .focusTerminal("t1")
+        )
+        try await harness.start(doc: doc, snapshot: [live("t1", cwd: "/src"), live("t2"), live("t3")])
+        let controller = harness.controller
+        let before = controller.changesTrigger
+
+        controller.commandFinished(terminal: "t3")
+        #expect(controller.changesTrigger == before)
+
+        controller.commandFinished(terminal: "t2")
+        let afterFirst = controller.changesTrigger
+        #expect(afterFirst != before)
+
+        controller.commandFinished(terminal: "t2")
+        #expect(controller.changesTrigger != afterFirst)
+    }
+
     @Test func viewingAChildTargetsAndTriggersOnTheChild() async throws {
         let harness = Harness()
         defer { harness.stop() }

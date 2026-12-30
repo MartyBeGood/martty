@@ -199,6 +199,10 @@ final class GhosttyRuntime {
             onSurface(token) { $0.childDidExit(exitCode) }
             return true
 
+        case GHOSTTY_ACTION_COMMAND_FINISHED:
+            onSurface(token) { $0.commandDidFinish() }
+            return true
+
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             let shape = action.action.mouse_shape
             onSurface(token) { $0.setMouseShape(shape) }
