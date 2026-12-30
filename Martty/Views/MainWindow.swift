@@ -24,6 +24,7 @@ struct MainWindow: View {
 
 private struct WorkspaceView: View {
     @Bindable var model: AppModel
+    @State private var windowCorners = RectangleCornerRadii()
     let controller: WorkspaceController
     let cache: SurfaceCache
     private var focusedSpace: Space? {
@@ -56,6 +57,7 @@ private struct WorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .containerShape(detailShape)
             .inspector(isPresented: $model.changesVisible) {
                 ChangesPanel(controller: controller)
                     .inspectorColumnWidth(min: 200, ideal: 360, max: 700)
@@ -86,6 +88,10 @@ private struct WorkspaceView: View {
             }
         }
         .navigationTitle(title)
+        // The detail column can report square corners until the window first loses focus.
+        .onGeometryChange(for: RectangleCornerRadii.self) { $0.concentricCornerRadii ?? .init() } action: {
+            windowCorners = $0
+        }
         .onChange(of: model.paletteOpen || model.renaming != nil) { _, editing in
             // A closed text field leaves the window without a first responder; give keys back to the focused Pane.
             guard !editing, let terminal = controller.visibleTerminal else { return }
@@ -103,6 +109,13 @@ private struct WorkspaceView: View {
         } message: {
             Text(closeMessage)
         }
+    }
+
+    private var detailShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            bottomLeadingRadius: model.columnVisibility == .detailOnly ? windowCorners.bottomLeading : 0,
+            bottomTrailingRadius: model.changesVisible ? 0 : windowCorners.bottomTrailing
+        )
     }
 
     private var newSpaceMenu: some View {

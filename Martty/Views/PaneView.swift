@@ -22,8 +22,9 @@ struct PaneView: View {
             TerminalSurface(view: cache.surface(for: address), wantsFocus: isFocused && !model.sidebarHasKeys)
         }
         .overlay {
-            Rectangle()
+            ConcentricRectangle()
                 .stroke(Color.accentColor, lineWidth: 1)
+                .padding(0.5)
                 .opacity(isFocused && showsFocus ? 1 : 0)
                 .allowsHitTesting(false)
         }
