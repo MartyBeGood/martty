@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+script/diff-spike/prepare
+trap 'unlink build/diff-spike/enabled' EXIT
+touch build/diff-spike/enabled
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+xcodebuild test -project Martty.xcodeproj -scheme Martty -destination 'platform=macOS' -only-testing:MarttyTests/DiffSpikeTests
