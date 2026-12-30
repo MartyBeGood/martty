@@ -106,6 +106,7 @@
 				AA0000000000000000000601 /* Frameworks */,
 				AA0000000000000000000802 /* Resources */,
 				AA0000000000000000000803 /* Copy Ghostty resources */,
+				AA0000000000000000000806 /* Bundle review renderer */,
 			);
 			buildRules = (
 			);
@@ -203,6 +204,17 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+        AA0000000000000000000806 /* Bundle review renderer */ = {
+            isa = PBXShellScriptBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ("$(SRCROOT)/ReviewWeb/index.html", "$(SRCROOT)/ReviewWeb/review.js", "$(SRCROOT)/ReviewWeb/package.json", "$(SRCROOT)/ReviewWeb/package-lock.json", "$(SRCROOT)/script/build-review");
+            name = "Bundle review renderer";
+            outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Review/review.js", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Review/index.html", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Review/Licenses.txt");
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/bash;
+            shellScript = "script/build-review \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Review\"";
+        };
 		AA0000000000000000000803 /* Copy Ghostty resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

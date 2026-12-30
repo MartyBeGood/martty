@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<style>
+:root { color-scheme:light dark; font:13px -apple-system,system-ui; --line:color-mix(in srgb, CanvasText 14%,transparent); --muted:color-mix(in srgb,CanvasText 63%,Canvas); --bar:color-mix(in srgb,CanvasText 5%,Canvas); --accent:light-dark(#0064cc,#60b1ff) }
+* { box-sizing:border-box }
+body { margin:0; display:flex; background:Canvas; color:CanvasText; height:100vh }
+main { flex:1; min-width:0; overflow:auto; scroll-padding-top:42px; padding-bottom:40px }
+button,summary,input { cursor:pointer }
+button { font:inherit; border:0; color:var(--accent); background:transparent; padding:4px 6px; border-radius:5px }
+button:hover { background:var(--line) }
+header { display:flex; align-items:center; gap:4px; background:var(--bar); padding:5px 8px; position:sticky; top:0; z-index:4; border-block:1px solid var(--line); font-size:12px; font-variant-numeric:tabular-nums }
+.path,aside button { text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:inherit }
+.path { flex:1; font-weight:550; direction:rtl }
+.plus { color:light-dark(#14723b,#80d9a1) }
+.minus { color:light-dark(#bf2843,#ff858a) }
+aside { border-left:1px solid var(--line); width:clamp(125px,29%,300px); overflow:auto; padding:8px; font-size:12px }
+aside details { margin-left:8px }
+aside button { width:100%; display:block }
+summary { padding:5px 0 }
+article,form { background:Canvas; color:CanvasText; font:13px/1.45 -apple-system,system-ui; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:7px; padding:9px; margin:6px; white-space:pre-wrap; overflow-wrap:anywhere; min-width:0 }
+textarea { width:100%; min-height:70px; resize:vertical; display:block; font:inherit; padding:6px; border-radius:4px; background:Canvas; color:CanvasText }
+form { text-align:right }
+small,.status { display:block; color:var(--muted); font-size:12px }
+.status { padding:15px; text-align:center }
+dialog { width:min(92%,550px); max-height:85vh; padding:12px; border:1px solid var(--line); border-radius:12px; background:Canvas; color:CanvasText; box-shadow:0 12px 40px #0003 }
+dialog::backdrop { background:#0003 }
+h3 { margin:7px }
+pre { white-space:pre-wrap; font:12px/1.6 monospace }
+</style>
+<body><main></main><aside hidden></aside><dialog></dialog><script src="review.js"></script>

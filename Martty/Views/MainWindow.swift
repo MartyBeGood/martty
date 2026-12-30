@@ -24,6 +24,9 @@ struct MainWindow: View {
 
 private struct WorkspaceView: View {
     @Bindable var model: AppModel
+    @State private var review = ReviewPanelModel()
+    @AppStorage("review.width") private var reviewWidth = 0.0
+    @State private var detailWidth = 900.0
     @State private var windowCorners = RectangleCornerRadii()
     let controller: WorkspaceController
     let cache: SurfaceCache
@@ -58,9 +61,37 @@ private struct WorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .containerShape(detailShape)
-            .inspector(isPresented: $model.changesVisible) {
-                ChangesPanel(controller: controller)
-                    .inspectorColumnWidth(min: 200, ideal: 360, max: 700)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if !model.changesVisible { detailWidth = width }
+            }
+            .overlay {
+                if model.changesVisible && review.maximized {
+                    ChangesPanel(controller: controller, model: review).background(.background)
+                }
+            }
+            .inspector(isPresented: Binding(get: { model.changesVisible && !review.maximized }, set: {
+                if !review.maximized { model.changesVisible = $0 }
+            })) {
+                ChangesPanel(controller: controller, model: review)
+                    .inspectorColumnWidth(min: 290, ideal: max(290, reviewWidth > 0 ? reviewWidth : detailWidth / 2), max: 4000)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        if model.changesVisible, !review.maximized, width >= 290 { reviewWidth = width }
+                    }
+            }
+            .onChange(of: model.changesVisible) { _, visible in
+                if visible {
+                    review.focusOnOpen = NSApp.currentEvent?.type != .leftMouseUp && NSApp.currentEvent?.type != .leftMouseDown
+                    review.returnFocus = { [weak panel = review, controller, cache] in
+                        panel?.maximized = false
+                        guard let terminal = controller.visibleTerminal else { return }
+                        let surface = cache.surface(for: terminal)
+                        surface.window?.makeFirstResponder(surface)
+                    }
+                } else {
+                    review.editing = false
+                    review.returnFocus?()
+                    review.returnFocus = nil
+                }
             }
             .toolbar {
                 if model.columnVisibility == .detailOnly {

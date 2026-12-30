@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PATH:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin"
+out=$1
+deps=$PWD/build/review-deps
+mkdir -p "$deps" "$out"
+if ! cmp -s ReviewWeb/package-lock.json "$deps/package-lock.json" || [[ ! -x "$deps/node_modules/.bin/esbuild" ]]; then
+    cp ReviewWeb/package*.json "$deps/"
+    (cd "$deps" && npm ci --ignore-scripts --no-audit --no-fund)
+fi
+NODE_PATH="$deps/node_modules" "$deps/node_modules/.bin/esbuild" ReviewWeb/review.js --bundle --target=safari17 --minify --outfile="$out/review.js"
+cp ReviewWeb/index.html "$out/"
+find "$deps/node_modules" -iname 'license*' -type f -exec cat {} \; > "$out/Licenses.txt"
